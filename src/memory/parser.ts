@@ -7,7 +7,7 @@ const frontMatter = z.object({
   id: topicSchema, path: pathSchema, title: z.string().trim().min(1),
   status: statusSchema, description: z.string().optional(),
   aliases: z.array(z.string()).default([]), tags: z.array(z.string()).default([]),
-}).strict();
+});
 export function parseContext(path: string, content: string): Topic {
   path = memoryPath(path);
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
@@ -38,5 +38,7 @@ export function moveContext(content: string, path: string) {
   if (!match) throw new MemoryError('INVALID_CONTENT', 'Missing front matter.');
   const doc = parseDocument(match[2], { uniqueKeys: true });
   doc.set('path', path);
-  return '---\n' + doc.toString() + '---\n' + content.slice(match[0].length);
+  // Keep the file's original line endings around the rewritten front matter.
+  const eol = match[1].endsWith('\r\n') ? '\r\n' : '\n';
+  return match[1] + doc.toString().replace(/\r?\n/g, eol) + '---' + match[3].replace(/^\r?\n---/, '') + content.slice(match[0].length);
 }

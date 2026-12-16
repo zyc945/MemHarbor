@@ -20,7 +20,7 @@ const fields = z.object({
   id: z.string().nullish(), path: pathSchema.optional(), title: z.string().trim().min(1),
   status: z.enum(['active', 'paused', 'completed', 'archived']), description: z.string().optional(),
   aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(),
-}).strict();
+});
 const ids = new Set(), plan = [], directories = new Set(), contexts = new Set();
 const tracked = git('ls-files', '-z').split('\0').filter(Boolean);
 for (const file of tracked) {

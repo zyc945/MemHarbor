@@ -1,17 +1,15 @@
 import { fileSchema, pathSchema } from './schemas';
-import { MemoryError } from './errors';
 import type { MemoryFile } from './types';
 
-export function memoryLocation(path: string): { path: string; file: MemoryFile } | null {
+// Canonical filenames in unusable directories are reported, never fatal for the whole repository.
+export type MemoryLocation = { path: string; file: MemoryFile; reason?: 'invalid_directory' | 'non_nfc' };
+export function memoryLocation(path: string): MemoryLocation | null {
   const slash = path.lastIndexOf('/');
-
-  const directory = path.slice(0, slash);
   const name = fileSchema.safeParse(path.slice(slash + 1));
   if (!name.success) return null;
-  if (slash < 1 || !pathSchema.safeParse(directory).success)
-    throw new MemoryError('INVALID_CONTENT', 'Canonical memory filename has an invalid directory.');
-  if (directory !== directory.normalize('NFC'))
-    throw new MemoryError('INVALID_CONTENT', 'Canonical memory directories must use Unicode NFC.');
+  const directory = slash < 0 ? '' : path.slice(0, slash);
+  if (slash < 1 || !pathSchema.safeParse(directory).success) return { path: directory, file: name.data, reason: 'invalid_directory' };
+  if (directory !== directory.normalize('NFC')) return { path: directory, file: name.data, reason: 'non_nfc' };
   return { path: directory, file: name.data };
 }
 

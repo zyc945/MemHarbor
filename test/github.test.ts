@@ -1,8 +1,31 @@
 import { it, expect } from 'vitest';
 import { GitHubVersionStore } from '../src/github/client';
 import type { Snapshot } from '../src/domain/types';
+import { MemoryService } from '../src/memory/service';
+import { Objects, Versions } from './fakes';
 const options = { owner: 'owner', repo: 'private', branch: 'main', token: 'test-token' };
 const base: Snapshot = { commit: 'old', tree: 'tree', files: {}, updatedAt: '' };
+it('checks repository privacy on the unchanged fast path without reading Git trees or blobs', async () => {
+  const objects = new Objects(), versions = new Versions();
+  await new MemoryService(objects, versions).reconcileAll();
+  const before = structuredClone(objects.data), requests: string[] = [];
+  const store = new GitHubVersionStore(options, async url => {
+    const path = new URL(String(url)).pathname; requests.push(path);
+    if (path === '/repos/owner/private') return Response.json({ private: true });
+    if (path === '/repos/owner/private/git/ref/heads/main') return Response.json({ object: { sha: versions.state.commit } });
+    throw new Error('Unexpected GitHub request');
+  });
+  const service = new MemoryService(objects, store);
+  expect(await service.reconcileIfChanged()).toMatchObject({ status: 'up_to_date' });
+  expect(requests).toEqual(['/repos/owner/private', '/repos/owner/private/git/ref/heads/main']);
+  expect(await service.reconcileIfChanged()).toMatchObject({ status: 'up_to_date' });
+  expect(requests).toHaveLength(3);
+  for (const repository of [{ private: false }, {}, { private: 'true' }]) {
+    const denied = new MemoryService(objects, new GitHubVersionStore(options, async () => Response.json(repository)));
+    await expect(denied.reconcileIfChanged()).rejects.toMatchObject({ code: 'GITHUB_ERROR' });
+  }
+  expect(objects.data).toEqual(before);
+});
 it('bounds T1 blob retention and rejects oversized snapshots before download without changing T2 defaults', async () => {
   let downloads = 0;
   const fetcher: typeof fetch = async url => {
@@ -30,15 +53,16 @@ it('creates one commit and advances the branch without force', async () => {
     const headers = new Headers(init?.headers);
     expect(headers.get('X-GitHub-Api-Version')).toBe('2022-11-28');
     expect(headers.get('Authorization')).toBe('Bearer test-token');
+    if (String(url).endsWith('/private')) return Response.json({ private: true });
     if (String(url).endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: 'old' } });
     return Response.json({ sha: String(url).endsWith('/git/trees') ? 'new-tree' : 'new-commit' });
   };
   const store = new GitHubVersionStore(options, fetcher);
   expect(await store.commitFiles(base, { 'topics/test/STATE.md': 'new', 'topics/test/TODO.md': '# TODO' }, 'checkpoint')).toBe('new-commit');
-  expect(requests.map(r => r.method)).toEqual(['GET', 'POST', 'POST', 'PATCH']);
-  expect(requests[1].body.base_tree).toBe('tree');
-  expect(requests[2].body.parents).toEqual(['old']);
-  expect(requests[3].body.force).toBe(false);
+  expect(requests.map(r => r.method)).toEqual(['GET', 'GET', 'POST', 'POST', 'PATCH']);
+  expect(requests[2].body.base_tree).toBe('tree');
+  expect(requests[3].body.parents).toEqual(['old']);
+  expect(requests[4].body.force).toBe(false);
 });
 it.each<{ name: string; limit?: number; changes: Record<string, string | null>; rejected: boolean }>([
   { name: 'new file exceeds the total', limit: 10, changes: { 'b/STATE.md': 'x' }, rejected: true },
@@ -61,28 +85,28 @@ it.each<{ name: string; limit?: number; changes: Record<string, string | null>; 
   const before = structuredClone(snapshot), requests: string[] = [];
   const store = new GitHubVersionStore({ ...options, maxSnapshotBytes: limit }, async (_url, init) => {
     requests.push(init?.method ?? 'GET');
-    return Response.json({ object: { sha: snapshot.commit }, sha: 'new' });
+    return Response.json({ private: true, object: { sha: snapshot.commit }, sha: 'new' });
   });
   const result = store.commitFiles(snapshot, changes, 'Synthetic capacity check');
   if (rejected) {
     await expect(result).rejects.toMatchObject({ code: 'CONTENT_TOO_LARGE' });
-    expect(requests).toEqual(['GET']);
+    expect(requests).toEqual(['GET', 'GET']);
   } else {
     await expect(result).resolves.toBe('new');
-    expect(requests).toEqual(['GET', 'POST', 'POST', 'PATCH']);
+    expect(requests).toEqual(['GET', 'GET', 'POST', 'POST', 'PATCH']);
   }
   expect(snapshot).toEqual(before);
 });
 it('rejects stale HEAD and maps a racing ref failure to conflict', async () => {
   let calls = 0;
   const store = new GitHubVersionStore(options, async () => {
-    calls++; return Response.json({ object: { sha: 'newer' } });
+    calls++; return Response.json({ private: true, object: { sha: 'newer' } });
   });
   await expect(store.commitFiles(base, {}, 'test')).rejects.toMatchObject({ code: 'CONFLICT' });
-  expect(calls).toBe(1);
+  expect(calls).toBe(2);
   const racing = new GitHubVersionStore(options, async (_url, init) => {
     if (init?.method === 'PATCH') return Response.json({ message: 'test-token private details' }, { status: 422 });
-    return Response.json({ object: { sha: 'old' }, sha: 'new' });
+    return Response.json({ private: true, object: { sha: 'old' }, sha: 'new' });
   });
   await expect(racing.commitFiles(base, {}, 'test')).rejects.toMatchObject({ code: 'CONFLICT' });
 });
@@ -120,32 +144,42 @@ it('discovers multi-level and legacy canonical files while ignoring unrelated pa
   expect(responses).toHaveLength(0);
 });
 
-it('rejects decomposed Git paths rather than silently ignoring or merging them', async () => {
-  for (const paths of [['工作/cafe\u0301/STATE.md'], ['工作/café/STATE.md', '工作/cafe\u0301/STATE.md']]) {
-    const responses = [
-      { private: true }, { object: { sha: 'head' } }, { tree: { sha: 'tree' }, committer: { date: 'now' } },
-      { truncated: false, tree: paths.map(path => ({ path, type: 'blob', mode: '100644', sha: 'blob' })) },
-      { content: 'dGVzdA==', encoding: 'base64' },
-    ];
-    const store = new GitHubVersionStore(options, async () => Response.json(responses.shift()));
-    await expect(store.snapshot()).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
-  }
+it('reports decomposed and unusable Git paths without downloading them', async () => {
+  const tree = [
+    { path: '工作/cafe\u0301/STATE.md', mode: '100644', size: 4 }, { path: 'TODO.md', mode: '100644', size: 4 },
+    { path: 'bad name/CONTEXT.md', mode: '100644', size: 4 }, { path: 'exec/STATE.md', mode: '100755', size: 4 },
+    { path: 'huge/STATE.md', mode: '100644', size: 262145 }, { path: 'good/CONTEXT.md', mode: '100644', size: 4 },
+  ].map(entry => ({ ...entry, type: 'blob', sha: 'blob' }));
+  const responses = [{ private: true }, { object: { sha: 'head' } }, { tree: { sha: 'tree' }, committer: { date: 'now' } },
+    { truncated: false, tree }, { content: 'dGVzdA==', encoding: 'base64' }];
+  const store = new GitHubVersionStore(options, async () => Response.json(responses.shift()));
+  const snapshot = await store.snapshot();
+  expect(Object.keys(snapshot.files)).toEqual(['good/CONTEXT.md']);
+  expect(snapshot.invalid).toEqual([
+    { path: '工作/cafe\u0301/STATE.md', reason: 'non_nfc' }, { path: 'TODO.md', reason: 'invalid_directory' },
+    { path: 'bad name/CONTEXT.md', reason: 'invalid_directory' }, { path: 'exec/STATE.md', reason: 'not_regular_file' },
+    { path: 'huge/STATE.md', reason: 'too_large' }]);
+  expect(responses).toHaveLength(0);
 });
 
-it('rejects invalid canonical paths before fetching blobs or changing published data', async () => {
+it('publishes valid topics when the repository also contains unusable canonical files', async () => {
   const { Objects, Versions } = await import('./fakes');
   const { MemoryService } = await import('../src/memory/service');
-  const objects = new Objects();
-  await new MemoryService(objects, new Versions()).createMemory({ path: 'good', title: 'Existing' });
-  const before = structuredClone(objects.data);
-  for (const path of ['bad name/CONTEXT.md', 'CONTEXT.md', 'bad%name/STATE.md']) {
-    const responses = [{ private: true }, { object: { sha: 'head' } }, { tree: { sha: 'tree' } },
-      { tree: [{ path, type: 'blob', mode: '100644', sha: 'x' }], truncated: false }];
-    const store = new GitHubVersionStore(options, async () => Response.json(responses.shift()));
-    await expect(new MemoryService(objects, store).reconcileAll()).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
-    expect(responses).toHaveLength(0);
-    expect(objects.data).toEqual(before);
-  }
+  const objects = new Objects(), versions = new Versions(), service = new MemoryService(objects, versions);
+  const good = await service.createMemory({ path: 'good', title: 'Existing' });
+  versions.state.files['TODO.md'] = { content: 'root notes', revision: 'r1' };
+  versions.state.files['notes/STATE.md'] = { content: 'stray', revision: 'r2' };
+  versions.state.files['bad%name/STATE.md'] = { content: 'stray', revision: 'r3' };
+  versions.state.files['good/TODO.md'] = { content: 'nul\0', revision: 'r4' };
+  versions.state.commit = 'mixed';
+  expect((await service.reconcileAll()).skipped).toEqual([{ path: 'TODO.md', reason: 'invalid_directory' },
+    { path: 'bad%name/STATE.md', reason: 'invalid_directory' }, { path: 'good', reason: 'invalid_content' },
+    { path: 'notes', reason: 'missing_context' }]);
+  delete versions.state.files['good/TODO.md'];
+  const updated = await service.updateMemory({ topic: good.id, file: 'STATE.md', content: 'still writable', reason: 'test',
+    expected_revision: versions.state.files['good/STATE.md'].revision });
+  expect(updated).toMatchObject({ status: 'updated', published: true });
+  expect((await service.readMemoryFile({ topic: good.id, file: 'STATE.md' })).content).toBe('still writable');
 });
 
 it('reuses verified blobs across requests, deduplicates downloads and rejects corrupt cache', async () => {

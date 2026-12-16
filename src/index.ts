@@ -24,7 +24,10 @@ async function buildOptionalIndex(service: MemoryService) {
   try {
     const result = await service.buildSearchIndex();
     console.log(JSON.stringify({ operation: 'search_index', result: result.status, git_commit: result.git_commit }));
-  } catch { console.log(JSON.stringify({ operation: 'search_index', result: 'failed' })); }
+  } catch (error) {
+    console.log(JSON.stringify({ operation: 'search_index', result: 'failed',
+      error_code: error instanceof MemoryError ? error.code : 'INTERNAL_ERROR' }));
+  }
 }
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -51,7 +54,12 @@ export default {
           throw new MemoryError('NOT_FOUND', 'Webhook is disabled.');
         response = await webhook(request, service, {
           owner: env.GITHUB_OWNER, repo: env.GITHUB_REPO, branch: env.GITHUB_BRANCH, secret: env.GITHUB_WEBHOOK_SECRET ?? '',
-        });
+        }, ctx && (task => ctx.waitUntil(task.then(
+          result => console.log(JSON.stringify({ request_id: requestId,
+            operation: 'github_webhook_reconcile', result: result.status, git_commit: result.git_commit })),
+          error => console.log(JSON.stringify({ request_id: requestId, operation: 'github_webhook_reconcile', result: 'failed',
+            error_code: error instanceof MemoryError ? error.code : 'INTERNAL_ERROR' })))
+          .then(() => service.publications ? buildOptionalIndex(service) : undefined))));
       } else {
         if (url.pathname === '/mcp') {
           operation = 'mcp';
@@ -85,7 +93,7 @@ export default {
   async scheduled(_event: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     const service = createService(env);
     try {
-      const result = await service.reconcileAll();
+      const result = await service.reconcileIfChanged();
       console.log(JSON.stringify({ operation: 'scheduled_reconcile', result: result.status, git_commit: result.git_commit }));
     } catch (error) {
       console.log(JSON.stringify({ operation: 'scheduled_reconcile', result: 'failed' }));

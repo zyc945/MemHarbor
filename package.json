@@ -1,8 +1,11 @@
 {
-  "name": "ai-memory-service",
+  "name": "memharbor",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "memharbor": "./dist/local/main.mjs"
+  },
   "scripts": {
     "dev": "wrangler dev --local",
     "deploy": "wrangler deploy",
@@ -13,6 +16,7 @@
     "test:worker": "wrangler deploy --dry-run --outdir dist && node scripts/worker-smoke.mjs && node scripts/worker-enhancements.mjs",
     "build:local": "node scripts/build-local.mjs",
     "start:local": "node dist/local/main.mjs",
+    "init:local": "npm run build:local && node dist/local/main.mjs init",
     "demo": "npm run build:local && node scripts/demo.mjs",
     "check:local": "npm run build:local && node dist/local/main.mjs --check",
     "test:stdio": "npm run build:local && node scripts/stdio-smoke.mjs",

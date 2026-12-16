@@ -70,23 +70,23 @@ tags:
 
 ## 工具输入与返回
 
-工具前缀由宿主决定，下表使用服务自身名称。以当前 MCP 发现的 schema 为准；若与此文档不一致，暂停依赖不兼容字段的写入并说明。
+工具前缀由宿主决定，下表使用服务自身名称。以当前 MCP 发现的 schema 为准；若与此文档不一致，暂停依赖不兼容字段的写入并说明。只读令牌只列出前五个读工具；看不到写工具时按只读处理，可以整理草稿但不能保存。
 
 | 工具 | 输入要点 | 返回/用途 |
 | --- | --- | --- |
-| list_memories | 可选 status、path_prefix、cursor、limit（1–100，默认 50） | topics、total、next_cursor、git_commit |
+| list_memories | 可选 status、path_prefix、cursor、limit（1–100，默认 50） | topics、total、next_cursor、git_commit；有主题因格式问题被跳过时附 skipped_topics |
 | search_memories | query、可选 cursor、limit（1–100，默认 10）、scope/status/path_prefix/include_archived | 默认只搜元数据；显式增强范围见操作映射，正文索引须启用且就绪 |
 | resolve_memory | path | 精确解析路径，返回 id、path 及索引字段 |
 | move_memory | topic（UUID）、path、reason、expected_commit | 原子移动直属文件，保留 UUID，返回 id、path |
-| load_context | topic（UUID）、mode: "full" | 五份完整 files、各文件 revisions、快照 git_commit |
+| load_context | topic（UUID）、mode: "full" | 现有文件的完整 files、各文件 revisions、快照 git_commit；缺失的可选文件列在 missing |
 | read_memory_file | topic（UUID）、file | 完整 content、文件 revision、git_commit |
 | create_memory | path、title；可选 description、aliases、tags、status、files、initial_context | 一次提交五个文件；返回 id、path、status、git_commit、published |
-| checkpoint_memory | topic、reason、expected_commit、files | 一次提交多个文件的完整替换文本 |
+| checkpoint_memory | topic、reason、files，加 expected_revisions 或 expected_commit（二选一） | 一次提交多个文件的完整替换文本 |
 | update_memory | topic、file、content、reason、expected_revision | 替换一个已有文件；返回 revision 等结果 |
 
-`create_memory` 自动写入 YAML 和一级标题，状态默认为 active。`files.CONTEXT.md` 或兼容字段 `initial_context` 只写正文，两者不能同时提供非空正文；不能传 `id`。其他 files 值为完整 Markdown。标题 1–500 字符、description 最多 4000 字符，aliases/tags 各最多 100 项。
+`create_memory` 自动写入 YAML 和一级标题，状态默认为 active。`files.CONTEXT.md` 或兼容字段 `initial_context` 只写正文，两者不能同时提供非空正文；不能传 `id`。其他 files 值为完整 Markdown。标题为单行 1–500 字符，description 最多 4000 字符，aliases/tags 各最多 100 项。
 
-`checkpoint_memory.files` 只能包含五个规范文件名，至少一个；值是完整 Markdown。`reason` 非空，最多 1000 字符。整个仓库共享分支 HEAD，其他主题的写入也可能触发 expected_commit 冲突。
+`checkpoint_memory.files` 只能包含五个规范文件名，至少一个；值是完整 Markdown。`reason` 非空，最多 1000 字符。`expected_revisions` 为 files 中每个文件给出读取时的 revision（新增文件写 null），只有这些文件变化才冲突，并发写入其他主题不受影响；`expected_commit` 是整个仓库的 HEAD，任何主题的新提交都会冲突。旧服务不认识 expected_revisions 时会以校验错误拒绝，再改用 expected_commit。
 
 更新步骤：
 
@@ -97,9 +97,9 @@ tags:
 }
 ```
 
-上例 UUID 要替换为 resolve/list/search/create 返回的真实 id。读取完成、整理并获准后，把刚读取的 `git_commit` 放入 `expected_commit`，把合并后的完整内容放入 `files`。不要使用文档里的示例值或自行推测 SHA。
+上例 UUID 要替换为 resolve/list/search/create 返回的真实 id。读取完成、整理并获准后，把要提交的各文件在 `revisions` 中的值放入 `expected_revisions`（或把 `git_commit` 放入 `expected_commit`），把合并后的完整内容放入 `files`。不要使用文档里的示例值或自行推测 SHA。
 
-如果 `load_context(full)` 因某个文件缺失返回 NOT_FOUND，可逐个 `read_memory_file` 确认哪些文件存在：CONTEXT 必须存在；其他缺失文件只在计划和批准中明确补建。成功读取的文件应来自同一 git_commit，否则重新读取。权限、网络或发布错误不能当作空文件处理。
+`load_context` 返回的 `missing` 列出主题没有的可选文件；它们只在计划和批准中明确补建（expected_revisions 中写 null）。旧服务会因缺文件整体返回 NOT_FOUND，这时逐个 `read_memory_file` 确认哪些文件存在，且成功读取的文件应来自同一 git_commit。权限、网络或发布错误不能当作空文件处理。
 
 `updated`、`checkpointed`、`created` 或 `noop` 且 `published: true` 表示该操作已发布；`noop` 仍需回读确认。`committed_not_published` 不是普通失败，Git 已有提交。先检查 MCP 的 `isError` 与结构化业务结果，不仅检查 HTTP 状态。
 

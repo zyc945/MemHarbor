@@ -5,12 +5,14 @@ import { GitHubVersionStore } from '../src/github/client';
 import { R2Repository } from '../src/r2/repository';
 import { Objects, Versions } from './fakes';
 import { flag } from '../src/config';
+import { MemoryService } from '../src/memory/service';
 afterEach(() => vi.restoreAllMocks());
 function setup(enhanced = false) {
   const objects = new Objects(), versions = new Versions();
   vi.spyOn(R2Repository.prototype, 'get').mockImplementation(async key => {
     const object = await objects.get(key); return object ? { ...object, metadata: object.metadata } : null;
   });
+  vi.spyOn(R2Repository.prototype, 'head').mockImplementation(objects.head.bind(objects));
   vi.spyOn(R2Repository.prototype, 'put').mockImplementation(objects.put.bind(objects));
   vi.spyOn(R2Repository.prototype, 'compareAndSwap').mockImplementation(objects.compareAndSwap.bind(objects));
   vi.spyOn(R2Repository.prototype, 'delete').mockImplementation(objects.delete.bind(objects));
@@ -42,6 +44,7 @@ it('keeps old configuration working and performs no index I/O or background work
 });
 it('isolates background index failure from successful writes and scheduled publication', async () => {
   const { env, ctx, pending, objects } = setup(true);
+  const index = vi.spyOn(MemoryService.prototype, 'buildSearchIndex');
   const cas = objects.compareAndSwap.bind(objects);
   vi.spyOn(objects, 'compareAndSwap').mockImplementation((key, etag, content) => {
     if (key.startsWith('_search/')) throw new Error('Index unavailable');
@@ -51,7 +54,20 @@ it('isolates background index failure from successful writes and scheduled publi
   expect(await result.json()).toMatchObject({ published: true, status: 'created' });
   expect(pending).toHaveLength(1); await Promise.all(pending);
   await expect(worker.scheduled({} as ScheduledController, env, ctx)).resolves.toBeUndefined();
+  expect(index).toHaveBeenCalledTimes(2);
   expect((await worker.fetch(req('/api/v1/topics'), env, ctx)).status).toBe(200);
+});
+it('skips unchanged scheduled publication while the admin endpoint still forces repair', async () => {
+  const { env, ctx, objects, versions } = setup();
+  await worker.scheduled({} as ScheduledController, env, ctx);
+  const before = structuredClone(objects.data), reads = versions.reads;
+  const put = vi.spyOn(objects, 'put'), cas = vi.spyOn(objects, 'compareAndSwap');
+  await worker.scheduled({} as ScheduledController, env, ctx);
+  expect(versions.reads).toBe(reads); expect(objects.data).toEqual(before);
+  expect(put).not.toHaveBeenCalled(); expect(cas).not.toHaveBeenCalled();
+  const result = await worker.fetch(req('/api/v1/admin/reconcile', 'write', { all: true }), env, ctx);
+  expect(await result.json()).toMatchObject({ status: 'reconciled', published: true });
+  expect(versions.reads).toBe(reads + 1); expect(objects.data).not.toEqual(before);
 });
 it('retains signed webhook defaults, supports explicit disable and rejects enabled-without-secret', async () => {
   const { env, ctx } = setup();

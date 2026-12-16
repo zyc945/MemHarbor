@@ -18,6 +18,8 @@ it('separates UUID validation from Unicode path validation', () => {
   expect(topicSchema.safeParse('works/infra/network').success).toBe(false);
   expect(topicSchema.safeParse(OTHER_ID).success).toBe(true);
   expect(memoryLocation('single/STATE.md')).toEqual({ path: 'single', file: 'STATE.md' });
+  expect(memoryLocation('TODO.md')).toEqual({ path: '', file: 'TODO.md', reason: 'invalid_directory' });
+  expect(memoryLocation('README.md')).toBeNull();
 });
 it('creates unique server IDs and resolves NFC paths without GitHub reads', async () => {
   const { service, versions } = setup();
@@ -91,19 +93,24 @@ it('rejects changing UUID or path through normal content updates', async () => {
   }
   expect(versions.commits).toBe(1);
 });
-it('rejects duplicate UUIDs, mismatched paths, non-NFC and legacy YAML before publication', async () => {
-  for (const kind of ['duplicate', 'mismatch', 'nfd-path', 'nfd-yaml', 'legacy']) {
-    const { service, versions, objects } = setup();
+it('skips duplicate UUIDs, mismatched paths, non-NFC and legacy YAML while publishing valid topics', async () => {
+  const expected = { duplicate: ['copy', '工作/café'], mismatch: ['工作/café'], 'nfd-path': ['工作/cafe\u0301/CONTEXT.md', '工作/café'],
+    'nfd-yaml': ['工作/café'], legacy: ['工作/café'] };
+  for (const kind of ['duplicate', 'mismatch', 'nfd-path', 'nfd-yaml', 'legacy'] as const) {
+    const { service, versions } = setup();
     const a = await service.createMemory({ path: '工作/café', title: 'A' });
-    const before = structuredClone(objects.data);
+    const other = await service.createMemory({ path: 'other/valid', title: 'Other' });
     const key = a.path + '/CONTEXT.md', value = versions.state.files[key];
     if (kind === 'duplicate') versions.state.files['copy/CONTEXT.md'] = { ...value, content: moveContext(value.content, 'copy') };
     if (kind === 'mismatch') value.content = moveContext(value.content, 'other');
     if (kind === 'nfd-path') versions.state.files[key.normalize('NFD')] = value;
     if (kind === 'nfd-yaml') value.content = value.content.replace(a.path, a.path.normalize('NFD'));
     if (kind === 'legacy') value.content = value.content.replace(a.id, a.path).replace('path: ' + a.path + '\n', '');
-    await expect(service.reconcileAll()).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
-    expect(objects.data).toEqual(before);
+    versions.state.commit = 'changed-' + kind;
+    const result = await service.reconcileAll();
+    expect(result.skipped?.map(entry => entry.path), kind).toEqual(expected[kind]);
+    expect((await service.listMemories()).topics.map(t => t.id), kind).toEqual([other.id]);
+    await expect(service.createMemory({ path: '工作/café', title: 'Shadow' }), kind).rejects.toMatchObject({ code: 'CONFLICT' });
   }
 });
 it('reconciles a manual move preserving identity and unrelated objects', async () => {

@@ -36,6 +36,11 @@ export class LocalObjectStore implements MemoryObjectStore {
     } finally { this.pins.clear(); }
   }
   async get(key: string) { this.pins.add(key); return this.data.get(key) ?? null; }
+  async head(key: string) {
+    this.pins.add(key);
+    const object = this.data.get(key);
+    return object ? { etag: object.etag, metadata: object.metadata } : null;
+  }
   private remove(key: string) {
     this.usedBytes -= this.sizes.get(key) ?? 0; this.sizes.delete(key); this.data.delete(key);
   }

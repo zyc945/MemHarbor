@@ -4,11 +4,11 @@ T0 是 Agent 使用已授权文件工具或 Git 工作副本直接管理私有 v
 
 ## 文件与身份
 
-主题在 `<path>/`，CONTEXT.md 必需；STATE.md、DECISIONS.md、TODO.md、SOURCES.md 可选。沿用服务格式的路径、NFC、状态与大小限制；默认单文件不超过 262144 UTF-8 字节，正文不截断。CONTEXT 前导 BOM 不合法。其他正文保留原 BOM、换行和字节，不为整理而改写。
+主题在 `<path>/`，CONTEXT.md 必需；STATE.md、DECISIONS.md、TODO.md、SOURCES.md 可选。规范文件名只用于主题目录：仓库根目录或不合规目录里的同名文件、没有 CONTEXT 的目录，都会被服务跳过并报告（`vault.mjs lint` 可提前发现）。沿用服务格式的路径、NFC、状态与大小限制；默认单文件不超过 262144 UTF-8 字节，正文不截断。CONTEXT 前导 BOM 不合法。其他正文保留原 BOM、换行和字节，不为整理而改写。
 
-YAML 仅允许 id/path/title/status/description/aliases/tags；不增加时间、来源或关系字段。与 T1/T2 共用的 T0 vault 必须创建合法小写 UUID，用可靠生成器，不用示例 ID。只有明确独立的 T0 vault 才可暂缺 id、使用 null 或空字符串。已有合法 UUID 永不重分。
+YAML 仅允许 id/path/title/status/description/aliases/tags；不增加时间、来源或关系字段。与 T1/T2 共用的 T0 vault 必须创建合法小写 UUID：用随附的 `node scripts/vault.mjs new <vault> <path> --title <标题>` 生成，不手写、不用示例 ID。只有明确独立的 T0 vault 才可暂缺 id、使用 null 或空字符串。已有合法 UUID 永不重分。
 
-需要身份迁移时显式运行项目的 `scripts/migrate-memory-ids.mjs <repo>` 预览；`--write` 全量校验后写入。脚本不提交、不推送、不移动目录，不在启动或升级时自动执行。写后再次预览应为零变更；用户一次提交全部迁移并非强制推送后才接入服务。规范 UUID/schema 3 vault 不需要迁移。
+需要身份迁移时，在 MemHarbor 源码中显式运行 `scripts/migrate-memory-ids.mjs <repo>` 预览（此脚本不随 Skill 安装）；`--write` 全量校验后写入。脚本不提交、不推送、不移动目录，不在启动或升级时自动执行。写后再次预览应为零变更；用户一次提交全部迁移并非强制推送后才接入服务。规范 UUID/schema 3 vault 不需要迁移。
 
 ## 可选 INDEX.md
 
@@ -26,7 +26,7 @@ YAML 仅允许 id/path/title/status/description/aliases/tags；不增加时间�
 
 固定五列，行按 JavaScript 默认字符串顺序排序 path。aliases/tags 先用 JSON.stringify 序列化字符串数组（空值 `[]`）；每个单元格再依次转义：反斜线为 `\\`、竖线为 `\|`、实际 CR/LF 为 `\r`/`\n`。解码时逐字符处理反斜线转义，再对数组单元格 JSON.parse；不能直接按所有竖线切分。字段从 CONTEXT 派生，不反向覆盖源信息。
 
-只有完整枚举并读取元数据后才可创建完整清单。缺少标记的既有 INDEX.md 不覆盖。已启用清单时，新建、移动、删除或改变 title/status/aliases/tags 须与清单同 commit；正文或 description 修改不更新清单。未启用时不强制创建。T1/T2 不维护它，切回 T0 时视为可能陈旧，能枚举则重建，否则声明局限。
+用 `node scripts/vault.mjs index <vault>` 生成或刷新清单，`--check` 只检查是否过期；它在 lint 有错误或已有未标记的 INDEX.md 时拒绝写入。手工维护时，只有完整枚举并读取元数据后才可创建完整清单。缺少标记的既有 INDEX.md 不覆盖。已启用清单时，新建、移动、删除或改变 title/status/aliases/tags 须与清单同 commit；正文或 description 修改不更新清单。未启用时不强制创建。T1/T2 不维护它，切回 T0 时视为可能陈旧，能枚举则重建，否则声明局限。
 
 ## 时间、证据与失败经验
 

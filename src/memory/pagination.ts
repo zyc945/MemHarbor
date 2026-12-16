@@ -25,5 +25,7 @@ export async function page<T extends IndexEntry>(objects: MemoryObjectStore, cur
   // Existing cursors containing the original filter remain readable.
   const next_cursor = next < rows.length && key ? btoa(JSON.stringify({ key, offset: next, filter_hash: filterHash }))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : null;
-  return { topics: rows.slice(offset, next), total: rows.length, next_cursor, git_commit: snapshot.git_commit };
+  // Skipped topics are invalid in Git and absent from every listing; callers must not claim completeness.
+  return { topics: rows.slice(offset, next), total: rows.length, next_cursor, git_commit: snapshot.git_commit,
+    ...(snapshot.skipped?.length ? { skipped_topics: snapshot.skipped.length } : {}) };
 }

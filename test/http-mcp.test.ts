@@ -37,20 +37,24 @@ it.each(['works/infra/checkpoint', '工作/基础设施/网络'])('REST resolves
   await expect(svc.loadContext({ topic: id })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   await expect(rest(req('/api/v1/topics/' + encodeURIComponent(path)), svc, 'read')).rejects.toMatchObject({ code: 'INVALID_TOPIC' });
 });
-it('MCP initializes, exposes nine tools, and enforces stable resource IDs', async () => {
+it('MCP initializes, exposes five read or nine write tools, and enforces stable resource IDs', async () => {
   const svc = service();
   expect((await rpc(svc, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } })).status).toBe(200);
   const listed = await (await rpc(svc, 'tools/list', {})).json() as { result: { tools: { name: string }[] } };
-  expect(listed.result.tools).toHaveLength(9);
-  expect(listed.result.tools.some(t => /delete|reconcile/.test(t.name))).toBe(false);
+  expect(listed.result.tools.map(t => t.name)).toEqual(['list_memories', 'search_memories', 'resolve_memory', 'load_context', 'read_memory_file']);
+  const writable = await (await rpc(svc, 'tools/list', {}, 'write')).json() as { result: { tools: { name: string }[] } };
+  expect(writable.result.tools).toHaveLength(9);
+  expect(writable.result.tools.some(t => /delete|reconcile/.test(t.name))).toBe(false);
   const args = { path: '个人/cafe\u0301', title: 'Cafe' };
-  expect(await (await rpc(svc, 'tools/call', { name: 'create_memory', arguments: args })).json()).toMatchObject({ result: { isError: true, structuredContent: { error: 'FORBIDDEN' } } });
+  const rejected = async (body: { error?: unknown; result?: { isError?: boolean } }) => expect(body.error !== undefined || body.result?.isError === true).toBe(true);
+  await rejected(await (await rpc(svc, 'tools/call', { name: 'create_memory', arguments: args })).json());
+  expect((await svc.listMemories()).total).toBe(0);
   const created = await (await rpc(svc, 'tools/call', { name: 'create_memory', arguments: args }, 'write')).json() as { result: { structuredContent: { id: string } } };
   const id = created.result.structuredContent.id;
   expect(await (await rpc(svc, 'tools/call', { name: 'resolve_memory', arguments: { path: args.path } })).json()).toMatchObject({ result: { structuredContent: { id, path: args.path.normalize('NFC') } } });
   const before = await svc.loadContext({ topic: id });
   const move = { name: 'move_memory', arguments: { topic: id, path: '个人/咖啡', expected_commit: before.git_commit, reason: 'move' } };
-  expect(await (await rpc(svc, 'tools/call', move)).json()).toMatchObject({ result: { isError: true, structuredContent: { error: 'FORBIDDEN' } } });
+  await rejected(await (await rpc(svc, 'tools/call', move)).json());
   expect(await (await rpc(svc, 'tools/call', move, 'write')).json()).toMatchObject({ result: { structuredContent: { id, status: 'moved' } } });
   const resource = await (await rpc(svc, 'resources/read', { uri: 'memory://topics/' + id })).json() as { result: { contents: { text: string }[] } };
   expect(JSON.parse(resource.result.contents[0].text)).toMatchObject({ id, path: '个人/咖啡' });

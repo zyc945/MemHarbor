@@ -341,7 +341,8 @@ remote acceptance script still requires an explicitly selected isolated target.
   cache measurement, not a guarantee for cold imports or arbitrary repo sizes.
 - Serving publication now uses immutable blobs/manifests and a CAS pointer;
   reads pin one manifest. Git remains authoritative; interrupted Git-to-R2
-  publication may still require reconcile. No online garbage collection.
+  publication may still require reconcile. Retention-based GC is an explicit
+  WRITE admin call (`POST /api/v1/admin/gc`); see PUBLICATION.md.
 - Current tracked configuration and generated types use deployment placeholders;
   local production configuration is outside Git. Existing Git history was not rewritten.
 

@@ -118,9 +118,9 @@ With an existing service-source copy, skip cloning. Repository access follows it
 
 ## Storage and service options
 
-T1: run `npm run build:local`, then configure the MCP client to launch `node /absolute/path/dist/local/main.mjs` directly. Supply GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN and optional GITHUB_BRANCH through its secure environment. Access defaults to read; authorized writers set `MEMORY_ACCESS=write`. `--check` performs a read-only preflight; `--demo` uses disposable synthetic data without credentials or GitHub. Neither verifies remote write permission. Do not launch through npm, whose stdout banners interfere with MCP.
+T1: run `npm run build:local`, then either connect directly to a **local Git vault** with `node /absolute/path/dist/local/main.mjs --vault /path/to/vault` (no GitHub PAT or cloud account required; run `npm run init:local` to create a vault and print Codex/Claude Code/Cursor configs, or `node dist/local/main.mjs doctor --vault /path/to/vault` to verify), or omit `--vault` and supply `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_TOKEN`, and optional `GITHUB_BRANCH` through the client's secure environment. Local T1 enables v3 inverted body search by default (`MEMORY_CONTENT_SEARCH=false` disables it) and supports optional `MEMORY_HEAD_TTL_MS`. Access defaults to read; authorized writers set `MEMORY_ACCESS=write`. `--check` performs a read-only preflight; `--demo` uses disposable synthetic data without credentials or GitHub. Neither verifies remote write permission. Do not launch through npm, whose stdout banners interfere with MCP.
 
-Existing UUID/schema 3 installations keep their configuration, nine tools, complete default reads and webhook secret. `MEMORY_CONTENT_SEARCH=true` explicitly enables independent body indexes; WRITE-only `POST /api/v1/admin/search-index` with `{}` prepares a pinned snapshot. Index failures never change canonical publication success. New time/source conventions are optional Markdown, not required YAML fields. New installations may use the [separate 15-minute UTC Cron example](wrangler.cron.example.jsonc); existing deployments opt in separately. Roll back application/configuration only, retaining current Git/R2 data.
+Existing UUID/schema 3 installations keep their configuration, nine tools, complete default reads and webhook secret. On T2, `MEMORY_CONTENT_SEARCH=true` explicitly enables independent v3 inverted body indexes (`_search/v3/<git_commit>.json`); WRITE-only `POST /api/v1/admin/search-index` with `{}` prepares a pinned snapshot. Index failures never change canonical publication success. Custom YAML front matter fields (such as Obsidian metadata) are allowed and preserved across moves; `create_memory` also accepts `template: "note"` for lean `CONTEXT.md`-only topics. New time/source conventions are optional Markdown, not required YAML fields. New installations may use the [separate 15-minute UTC Cron example](wrangler.cron.example.jsonc); existing deployments opt in separately. Roll back application/configuration only, retaining current Git/R2 data.
 
 ## Guides
 
@@ -190,9 +190,9 @@ Supports both 2025 Streamable HTTP and the SDK v2 2026 per-request protocol. It 
 | resolve_memory | path | READ |
 | load_context | topic (UUID), mode?, max_bytes? | READ |
 | read_memory_file | topic (UUID), file | READ |
-| create_memory | path, title, description?, aliases?, tags?, status?, files?, initial_context? | WRITE |
+| create_memory | path, title, description?, aliases?, tags?, status?, template?, files?, initial_context? | WRITE |
 | update_memory | topic (UUID), file, content, reason, expected_revision | WRITE |
-| checkpoint_memory | topic (UUID), files, reason, expected_commit | WRITE |
+| checkpoint_memory | topic (UUID), files, reason, expected_revisions or expected_commit | WRITE |
 | move_memory | topic (UUID), path, reason, expected_commit | WRITE |
 
 WRITE includes READ. Tools return structured results; errors have `isError: true` and a stable error object. Deletion and administrative repair are not exposed as MCP tools.
@@ -247,11 +247,12 @@ All routes require Bearer authentication except health checks and the independen
 | GET /api/v1/topics/:topic | Optional mode |
 | GET /api/v1/topics/:topic/:file | Read content and revision |
 | PUT /api/v1/topics/:topic/:file | content, reason, expected_revision |
-| POST /api/v1/topics/:topic/checkpoint | files, reason, expected_commit |
+| POST /api/v1/topics/:topic/checkpoint | files, reason, expected_revisions (per file; unrelated commits do not conflict) or expected_commit |
 | POST /api/v1/topics/:topic/move | path, reason, expected_commit; preserves UUID |
 | DELETE /api/v1/topics/:topic | expected_commit; requires WRITE |
-| POST /api/v1/admin/reconcile | {"all":true} or {"topic":"UUID"}; requires WRITE |
-| POST /webhooks/github | GitHub push; requires SHA-256 HMAC |
+| POST /api/v1/admin/reconcile | {"all":true} or {"topic":"UUID"}; requires WRITE; rereads stored blob content and reports skipped topics |
+| POST /api/v1/admin/gc | {} or {"retain_days":7} (2–3650); requires WRITE; deletes serving objects older than the window that no retained snapshot uses |
+| POST /webhooks/github | GitHub push; requires SHA-256 HMAC; returns 202 and reconciles in the background |
 
 The `:topic` path parameter is a UUID. Encode the `path` query parameter for `resolve` with a standard utility such as URLSearchParams.
 
@@ -283,7 +284,7 @@ status: active
 
 Path segments support Unicode letters, numbers, combining marks, underscores, and hyphens. Each segment starts with a letter or number and has at most 64 code points. A full path has at most 1024 UTF-16 code units, is case-sensitive, and is normalized to NFC at API boundaries. Absolute paths, empty or dot segments, trailing slashes, backslashes, control characters, and percent signs are rejected. Git directories and YAML paths must already be NFC and match exactly.
 
-Parent directories may be categories or topics with their own UUIDs. In one Git commit, `move_memory` moves only the topic's five direct files and updates its YAML path, preserving its ID, descendants, and unrelated files. An existing topic at the destination causes a conflict. Normal content updates cannot change `id` or `path`. Manual directory moves must also preserve the ID and update the YAML path; duplicate UUIDs or mismatched paths prevent publication.
+Parent directories may be categories or topics with their own UUIDs. In one Git commit, `move_memory` moves only the topic's five direct files and updates its YAML path, preserving its ID, descendants, and unrelated files. An existing topic at the destination causes a conflict. Normal content updates cannot change `id` or `path`. Manual directory moves must also preserve the ID and update the YAML path. A topic with a duplicate UUID, mismatched path or other invalid canonical file is skipped and reported (`skipped` in reconcile, `skipped_topics` in listings); other topics keep publishing. Read tokens see only the five read tools.
 
 If you know the path, first call `resolve_memory({"path":"工作/基础设施/网络"})`, then use the returned ID as `topic` in read and write tools. Creation example:
 
@@ -309,7 +310,7 @@ V1 targets small personal repositories. Publication validates the full Git snaps
 - Invalid canonical file paths, YAML, oversized files, non-regular files, or truncated Git trees reject the entire publication and preserve the last readable snapshot.
 - List/search return `topics`, `total`, `next_cursor`, and `git_commit`. Pages contain at most 100 entries; continue with the cursor and unchanged filters. List supports `path_prefix` for a path and its descendants. Cursors pin an older snapshot; restart to refresh.
 - Create supports `status` and `files`, saving all five complete files in one Git commit. `files.CONTEXT.md` accepts body content only; the server generates YAML and the title. Other files accept complete Markdown. `initial_context` remains supported but cannot supply body content alongside `files.CONTEXT.md`.
-- Git and R2 are not a cross-service transaction. Interruptions can leave unpublished Git commits; webhook redelivery or reconcile repairs them. Commits to other topics can also cause checkpoint conflicts.
+- Git and R2 are not a cross-service transaction. Interruptions can leave unpublished Git commits; webhook redelivery or reconcile repairs them. Checkpoints using expected_commit also conflict with commits to other topics; use expected_revisions to avoid that.
 - Old manifests, blobs, and legacy path objects are retained rather than automatically deleted, protecting in-flight reads and pagination. Deleting a memory is not physical erasure. See [snapshot operations](docs/PUBLICATION.md) (简体中文) for capacity, upgrades, and maintenance.
 - Caching reduces GitHub downloads, but full trees, file validation, and indexing still consume memory and subrequests. Larger cold imports require Workers Paid and an assessment of platform limits; capacity is not unlimited.
 - Content and history remain in GitHub. Callers must never store passwords, secrets, cookies, or similar credentials.

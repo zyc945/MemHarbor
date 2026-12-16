@@ -15,7 +15,7 @@ export async function toolResult(operation: () => Promise<object>, onError: (cod
   }
 }
 export function createServer(service: MemoryService, access: Access, onError: (code: string) => void = () => {}) {
-  const server = new McpServer({ name: 'ai-memory-service', version: '0.1.0' });
+  const server = new McpServer({ name: 'memharbor', version: '0.1.0' });
   const run = (operation: () => Promise<object>) => toolResult(operation, onError);
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
   server.registerTool('list_memories', {
@@ -36,7 +36,7 @@ export function createServer(service: MemoryService, access: Access, onError: (c
     inputSchema: z.object({ path: pathSchema }), annotations,
   }, input => run(() => service.resolveMemory(input)));
   server.registerTool('load_context', {
-    description: 'Load complete context by mode, or read-only sections with explicit max_bytes. Budget responses include coverage, not replacement files. full rejects budgets; use full files and revisions before mutations.',
+    description: 'Load complete context by mode, or read-only sections with explicit max_bytes. Budget responses include coverage, not replacement files. full rejects budgets; use full files and revisions before mutations. missing lists optional files the topic does not have.',
     inputSchema: z.object({ topic: topicSchema, mode: modeSchema.default('default'), max_bytes: budgetSchema.optional() }), annotations,
   }, input => run(() => service.loadContext(input)));
   server.registerTool('read_memory_file', {
@@ -44,23 +44,26 @@ export function createServer(service: MemoryService, access: Access, onError: (c
     inputSchema: z.object({ topic: topicSchema, file: fileSchema }), annotations,
   }, input => run(() => service.readMemoryFile(input)));
 
-  server.registerTool('create_memory', {
-    description: 'Create a topic at path with a server-generated immutable UUID and five Markdown files in one commit. Optional files provides initial content; CONTEXT.md is body only.', inputSchema: createSchema,
-    annotations: { destructiveHint: false },
-  }, input => run(async () => { requireWrite(access); return service.createMemory(input); }));
-  server.registerTool('update_memory', {
-    description: 'Replace one file using its expected revision.', inputSchema: updateSchema,
-    annotations: { destructiveHint: true, idempotentHint: true },
-  }, input => run(async () => { requireWrite(access); return service.updateMemory(input); }));
-  server.registerTool('checkpoint_memory', {
-    description: 'Commit related file changes together using the expected commit.', inputSchema: checkpointSchema,
-    annotations: { destructiveHint: true, idempotentHint: true },
-  }, input => run(async () => { requireWrite(access); return service.checkpointMemory(input); }));
+  // Read tokens never see write tools; the handlers still enforce write access.
+  if (access === 'write') {
+    server.registerTool('create_memory', {
+      description: 'Create a topic at path with a server-generated immutable UUID in one commit. Defaults to five Markdown files (template=project); pass template=note for a lean CONTEXT.md-only topic. Optional files provides initial content; CONTEXT.md is body only.', inputSchema: createSchema,
+      annotations: { destructiveHint: false },
+    }, input => run(async () => { requireWrite(access); return service.createMemory(input); }));
+    server.registerTool('update_memory', {
+      description: 'Replace one file using its expected revision.', inputSchema: updateSchema,
+      annotations: { destructiveHint: true, idempotentHint: true },
+    }, input => run(async () => { requireWrite(access); return service.updateMemory(input); }));
+    server.registerTool('checkpoint_memory', {
+      description: 'Commit related file changes together. Pass expected_revisions (per-file revisions from the read; null for a new file) to ignore unrelated commits, or expected_commit for whole-repository HEAD.', inputSchema: checkpointSchema,
+      annotations: { destructiveHint: true, idempotentHint: true },
+    }, input => run(async () => { requireWrite(access); return service.checkpointMemory(input); }));
 
-  server.registerTool('move_memory', {
-    description: 'Move only this memory’s five files to a new path, preserving its UUID and all child memories.',
-    inputSchema: moveSchema, annotations: { destructiveHint: true, idempotentHint: true },
-  }, input => run(async () => { requireWrite(access); return service.moveMemory(input); }));
+    server.registerTool('move_memory', {
+      description: 'Move only this memory’s five files to a new path, preserving its UUID and all child memories.',
+      inputSchema: moveSchema, annotations: { destructiveHint: true, idempotentHint: true },
+    }, input => run(async () => { requireWrite(access); return service.moveMemory(input); }));
+  }
 
   server.registerResource('topic-context', new ResourceTemplate('memory://topics/{topic}', { list: undefined }),
     { mimeType: 'application/json' }, async (uri, variables) => {

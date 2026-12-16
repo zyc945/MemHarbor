@@ -95,7 +95,7 @@ try {
   for (let i = 0; i < 2; i++) {
     const response = await fetch(new URL('/webhooks/github', base), { method: 'POST', body: payload,
       headers: { 'Content-Type': 'application/json', 'X-GitHub-Event': 'push', 'X-Hub-Signature-256': signature } });
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 202);
   }
   assert.equal((await call('read_memory_file', { topic, file: 'STATE.md' })).content, manual);
   assert.equal((await rest('/api/v1/admin/reconcile', 'POST', { all: true })).status, 200);

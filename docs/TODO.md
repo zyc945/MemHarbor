@@ -217,3 +217,35 @@ Details and scope: [new-user verification](evaluation/NEW-USER.md). Earlier remo
 - [ ] Upgrade the six reported development dependency advisories and rerun full CI.
 - [x] Publish the clean source repository and update public installation/website entry points.
 - [ ] Complete existing isolated remote and client acceptance.
+
+## P0 unchanged publication — 2026-10-10
+
+- [x] Add `reconcileIfChanged()` for Cron, signed push webhooks and post-write publication; retain private-repository checks and full admin/topic repair with the existing HEAD/CAS retries.
+- [x] Validate pointer/manifest structure, commit alignment and topic identity before skipping; cover 100 unchanged checks with no Git snapshot reads or R2 writes, invalid serving state, errors, write retries and concurrent publication.
+- [x] Repair non-UTF-8 manifests without swallowing storage/stream failures; reject invalid or noncanonical UUIDs before skipping publication. Cover unchanged/changed HEAD recovery and real local R2 scheduled repair.
+- [x] Verify typecheck, 138 unit tests, both isolated Worker suites and architect review. No deployment, remote memory mutation or real Cloudflare capacity measurement was performed.
+- [ ] P1 remains separate: changed-HEAD incremental publication, operation metrics and capacity tests against explicitly isolated Cloudflare resources; large-import bootstrap remains deferred.
+
+## Review fixes — 2026-10-28
+
+- [x] P0: Skip and report invalid canonical files or topics (root/invalid directories, missing CONTEXT, invalid YAML, duplicate UUIDs, NFC collisions, non-regular, oversized, non-UTF-8 or NUL content) instead of failing the whole repository; creation and moves still conflict with skipped directories.
+- [x] P0: Reject multi-line titles; keep CRLF line endings when moving a memory.
+- [x] P1: `load_context` lists missing optional files in `missing` instead of returning NOT_FOUND.
+- [x] P1: `checkpoint_memory` accepts per-file `expected_revisions`; revision-guarded writes retry a ref race up to three attempts.
+- [x] P1: Signed push webhooks return 202 and reconcile through `waitUntil`; body limit raised to GitHub's 25 MB.
+- [x] P1: Normal publication reuses blobs by HEAD metadata; admin reconcile rereads content.
+- [x] P2: Retention-based `POST /api/v1/admin/gc`; publishers refresh reused blobs older than one day so in-flight snapshots stay newer than the cutoff.
+- [x] P2: Read tokens list only read tools; MCP server, package and User-Agent renamed to `memharbor` (the Worker name was already `memharbor`).
+- [x] P2: Bundled zero-dependency `scripts/vault.mjs` (`lint`, `index`, `new`) for T0 vaults; condensed SKILL.md with English triggers and a preview template.
+- [ ] Sync the standalone Skill repository with the new `scripts/` directory and SKILL.md; it is published separately.
+- [ ] Run remote acceptance (`npm run test:remote`) against an isolated deployment for GC, 202 webhooks and expected_revisions.
+
+## P0 & P1 improvements — 2026-11-29
+
+- [x] P0: Add `LocalGitVersionStore` (`src/local/git-store.ts`) and local CLI subcommands (`init`, `doctor`, `--vault <dir>` / `MEMHARBOR_VAULT`) with atomic non-forced `git update-ref` commits, working-tree sync, uncommitted-target conflict protection, and client config generation for Codex/Claude Code/Cursor.
+- [x] P0: Add `commitSnapshot` write-path snapshot reuse, bounded concurrent blob fetches / publisher I/O / `loadContext` reads / GC batch `deleteMany`, optional `MEMORY_HEAD_TTL_MS` in `LocalRuntime`, and safe `error_code` logging for background index/webhook/publish failures.
+- [x] P0: Upgrade optional body search to v3 (`_search/v3/<git_commit>.json`) with inverted `postings` index, BM25 ranking, cross-block topic matching, 3+ term quorum partial recall, deterministic English stemming, status preference, ETag-keyed tamper-safe validation cache, and default-on T1 local content search (T2 remains default-off).
+- [x] P1: Allow custom Obsidian-style YAML front matter fields in `parseContext`, `moveContext`, `migrate-memory-ids.mjs`, and `vault.mjs lint` (reported as warnings) while preserving strict `publicIndex` whitelisting; add optional `template: 'note' | 'project'` to `create_memory` for lean single-file topics.
+- [x] Verify with `npm run typecheck`, `npm test` (including `test/p0-p1.test.ts`), `npm run test:worker`, `npm run test:stdio`, and `npm run evaluate` (updating `docs/evaluation/service-report.json`).
+- [ ] Upgrade remaining vulnerable dependencies (`@modelcontextprotocol/server`, `zod`, and dev audit advisories) once audited against compatibility tests.
+- [ ] Run real Agent comparative evaluation and native Claude Code / Cursor acceptance with the new local-git `--vault` mode and v3 body search.

@@ -118,9 +118,9 @@ npm run demo
 
 ## 存储与服务选择
 
-T1 先运行 `npm run build:local`，客户端直接启动 `node /absolute/path/dist/local/main.mjs`。通过安全环境提供 GITHUB_OWNER、GITHUB_REPO、GITHUB_TOKEN，可选 GITHUB_BRANCH。默认只读，授权写入者设 `MEMORY_ACCESS=write`。`--check` 做只读配置/读取预检，`--demo` 使用无凭证、不连接 GitHub 的临时合成数据；都不证明远程写权限。MCP 不要经会向 stdout 打印启动提示的 npm 命令启动。
+T1 先运行 `npm run build:local`，可直接挂载**本地 Git 记忆库**：客户端启动 `node /absolute/path/dist/local/main.mjs --vault /path/to/vault`（无需 GitHub PAT 或云账号；运行 `npm run init:local` 可一键建库并生成 Codex / Claude Code / Cursor 配置，运行 `node dist/local/main.mjs doctor --vault /path/to/vault` 可体检）；若不传 `--vault`，则通过安全环境提供 `GITHUB_OWNER`、`GITHUB_REPO`、`GITHUB_TOKEN`（可选 `GITHUB_BRANCH`）。本机 T1 默认开启 v3 倒排正文检索（设 `MEMORY_CONTENT_SEARCH=false` 可关闭），支持可选 `MEMORY_HEAD_TTL_MS`。默认只读，授权写入者设 `MEMORY_ACCESS=write`。`--check` 做只读配置/读取预检，`--demo` 使用无凭证、不连接 GitHub 的临时合成数据；都不证明远程写权限。MCP 不要经会向 stdout 打印启动提示的 npm 命令启动。
 
-已有 UUID/schema 3 部署保留配置、九工具、默认完整读取和 Webhook secret。显式 `MEMORY_CONTENT_SEARCH=true` 启用独立正文索引，以 WRITE 调用 `POST /api/v1/admin/search-index`（`{}`）可准备固定快照；索引失败不改变基础发布成功。新时间/来源约定只是可选正文，不新增必填 YAML 字段。新安装可用[独立 Cron 示例](wrangler.cron.example.jsonc)，每 15 分钟按 UTC 同步；旧部署自行显式选择。回滚只撤回应用及新增配置，保留当前 Git/R2 数据。
+已有 UUID/schema 3 部署保留配置、九工具、默认完整读取和 Webhook secret。T2 显式 `MEMORY_CONTENT_SEARCH=true` 启用独立 v3 倒排正文索引（`_search/v3/<git_commit>.json`），以 WRITE 调用 `POST /api/v1/admin/search-index`（`{}`）可准备固定快照；索引失败不改变基础发布成功。`CONTEXT.md` 允许并保留自定义 YAML 字段（兼容 Obsidian 等笔记工具）；`create_memory` 支持可选 `template: "note"` 创建精简单文件主题。新时间/来源约定只是可选正文，不新增必填 YAML 字段。新安装可用[独立 Cron 示例](wrangler.cron.example.jsonc)，每 15 分钟按 UTC 同步；旧部署自行显式选择。回滚只撤回应用及新增配置，保留当前 Git/R2 数据。
 
 ## 配置指南
 
@@ -187,9 +187,9 @@ npm run test:worker
 | resolve_memory | path | READ |
 | load_context | topic（UUID）、mode?、max_bytes? | READ |
 | read_memory_file | topic（UUID）、file | READ |
-| create_memory | path、title、description?、aliases?、tags?、status?、files?、initial_context? | WRITE |
+| create_memory | path、title、description?、aliases?、tags?、status?、template?、files?、initial_context? | WRITE |
 | update_memory | topic（UUID）、file、content、reason、expected_revision | WRITE |
-| checkpoint_memory | topic（UUID）、files、reason、expected_commit | WRITE |
+| checkpoint_memory | topic（UUID）、files、reason、expected_revisions 或 expected_commit | WRITE |
 | move_memory | topic（UUID）、path、reason、expected_commit | WRITE |
 
 WRITE 包含 READ 权限。工具返回结构化结果，错误为 `isError: true` 和稳定错误对象。删除和管理修复不作为 MCP 工具开放。
@@ -244,11 +244,12 @@ Agent 查找具体记忆时，优先使用 `search_memories` 或按 `path_prefix
 | GET /api/v1/topics/:topic | 可选 mode |
 | GET /api/v1/topics/:topic/:file | 读取内容及 revision |
 | PUT /api/v1/topics/:topic/:file | content、reason、expected_revision |
-| POST /api/v1/topics/:topic/checkpoint | files、reason、expected_commit |
+| POST /api/v1/topics/:topic/checkpoint | files、reason、expected_revisions（按文件版本；无关提交不冲突）或 expected_commit |
 | POST /api/v1/topics/:topic/move | path、reason、expected_commit，保持 UUID |
 | DELETE /api/v1/topics/:topic | expected_commit，要求 WRITE |
-| POST /api/v1/admin/reconcile | {"all":true} 或 {"topic":"UUID"}，要求 WRITE |
-| POST /webhooks/github | GitHub push；要求 SHA-256 HMAC |
+| POST /api/v1/admin/reconcile | {"all":true} 或 {"topic":"UUID"}，要求 WRITE；重读已存 blob 内容并报告跳过主题 |
+| POST /api/v1/admin/gc | {} 或 {"retain_days":7}（2–3650），要求 WRITE；清理超出保留期且未被保留快照引用的服务对象 |
+| POST /webhooks/github | GitHub push；要求 SHA-256 HMAC；返回 202 并后台同步 |
 
 路径参数 `:topic` 为 UUID；`resolve` 的 path 查询参数由 URLSearchParams 等标准工具编码。
 
@@ -280,7 +281,7 @@ id 由 `create_memory` 使用 UUID v4 生成；上例只作格式说明。每个
 
 path 支持 Unicode 字母、数字、组合标记、下划线和连字符，每段以字母或数字开头，最长 64 个码点。完整 path 最长 1024 个 UTF-16 代码单元，区分大小写，API 输入统一为 NFC。拒绝绝对路径、空段、点段、末尾斜线、反斜线、控制字符及百分号。Git 目录与 YAML path 必须已经是 NFC 且完全一致。
 
-父目录可以只是分类，也可以拥有独立 UUID 的主题文件。`move_memory` 在一次 Git 提交中移动本主题直属五个文件并修改 YAML path，保留 id、子主题和无关文件；目标已有主题会冲突。普通内容更新不得修改 id 或 path。手动移动目录也必须保留 id，并同步修改 YAML path；重复 UUID 或路径不匹配会拒绝发布。
+父目录可以只是分类，也可以拥有独立 UUID 的主题文件。`move_memory` 在一次 Git 提交中移动本主题直属五个文件并修改 YAML path，保留 id、子主题和无关文件；目标已有主题会冲突。普通内容更新不得修改 id 或 path。手动移动目录也必须保留 id，并同步修改 YAML path。存在重复 UUID、路径不匹配或其他无效规范文件的主题会被跳过并报告（reconcile 返回 `skipped`，列表返回 `skipped_topics`），不影响其他主题发布。只读令牌仅暴露五个只读工具。
 
 已知路径时，先调用 `resolve_memory({"path":"工作/基础设施/网络"})`，再将返回的 id 作为读写工具的 topic。创建示例：
 
@@ -306,7 +307,7 @@ V1 面向小型个人仓库：发布仍验证完整 Git 快照，按 blob SHA �
 - 非法规范文件路径、YAML、超限文件、非普通文件或截断 Git tree 会拒绝整个发布，保留上次可读快照。
 - list/search 返回 `topics`、`total`、`next_cursor`、`git_commit`。每页最多 100 条；继续传 cursor 并保持筛选条件不变。list 可用 path_prefix 匹配该路径及后代。游标固定旧快照，刷新需重新开始。
 - create 支持 `status` 和 `files`，一次 Git 提交保存五份完整内容；`files.CONTEXT.md` 只传正文，服务器生成 YAML 和标题。其他文件传完整 Markdown。`initial_context` 兼容保留，不能与 files.CONTEXT.md 同时提供正文。
-- Git 与 R2 不是跨服务事务。中断可能留下未发布的 Git 提交；重投 webhook 或 reconcile 修复。其他主题的提交也可能使 checkpoint 冲突。
+- Git 与 R2 不是跨服务事务。中断可能留下未发布的 Git 提交；重投 webhook 或 reconcile 修复。使用 expected_commit 的 checkpoint 也会与其他主题提交冲突，改用 expected_revisions 可避免。
 - 旧清单、blob 和旧版路径对象保留，不自动删除，避免破坏在途读取及分页；删除记忆不是物理擦除。容量、升级和维护说明见 [发布快照运维](docs/PUBLICATION.md)。
 - 缓存减少 GitHub 下载，但全量树、文件验证和索引仍占内存及子请求。冷导入较大仓库需 Workers Paid 并评估限额，不承诺无限容量。
 - 内容与历史保留在 GitHub；调用方不得写入密码、密钥、Cookie 等。

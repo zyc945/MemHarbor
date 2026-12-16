@@ -1,5 +1,23 @@
 # AI Memory Service — Implementation Specification
 
+## P0 & P1 improvements amendment — 2026-11-29
+
+- **Local Git stdio backend & CLI (`T1 local-git`)**: `src/local/git-store.ts` adds `LocalGitVersionStore` so T1 stdio (`--vault <dir>` or `MEMHARBOR_VAULT`) can serve a local Git memory vault directly without GitHub credentials or cloud storage, using atomic non-forced `git update-ref` commits and selective working-tree synchronization. `src/local/main.ts` adds `init` (creates/checks a vault and prints Codex/Claude Code/Cursor MCP snippets) and `doctor` subcommands, defaults `MEMORY_CONTENT_SEARCH` to `true` for local T1 (still opt-in `false` by default on T2), and adds optional `MEMORY_HEAD_TTL_MS`.
+- **Write-path snapshot reuse & bounded concurrency**: `MemoryVersionStore.commitSnapshot` allows `GitHubVersionStore` and `LocalGitVersionStore` to pass the post-commit snapshot directly into publication, avoiding a redundant second full repository tree read on writes while preserving HEAD/CAS race checks. Blob fetches, publisher `head`/`put`, `loadContext` file reads, and GC deletion use bounded concurrency (`mapConcurrent`) and R2 batch `deleteMany`. Background index/webhook/publish failures log safe `error_code` fields without leaking secrets or bodies.
+- **v3 inverted content search (`_search/v3/<git_commit>.json`)**: `src/memory/content-search.ts` upgrades optional body indexing to `SEARCH_VERSION = 3` with a compact inverted `postings` index, BM25 + multi-tier scoring (exact phrase > single-block all-terms > cross-block topic match > 3+ term quorum partial match), lightweight deterministic English suffix stemming, status tie-breaking (`active > paused > completed > archived`), and ETag-keyed validated index caching (any modified object gets a new ETag and is re-validated). Existing `_search/v1/` and `_search/v2/` objects are retained; old body cursors prompt restart while metadata cursors remain unchanged.
+- **Custom YAML front matter & lean `note` template**: `parseContext` and `scripts/migrate-memory-ids.mjs` allow unknown custom YAML front matter fields (e.g. Obsidian `created`/`author`/`cssclasses`) while keeping `publicIndex` strictly whitelisted and preserving custom keys across `move_memory`; `scripts/vault.mjs lint` reports custom fields as warnings instead of errors. `create_memory` accepts optional `template: 'project' | 'note'` (`project` default unchanged; `note` creates a lean `CONTEXT.md`-only topic plus any explicitly supplied optional files).
+
+## Unchanged publication amendment — 2026-10-10
+
+Cron, signed push webhooks and post-write publication use `reconcileIfChanged()`.
+A structurally valid schema 3 pointer and manifest with matching commits are
+checked against current Git HEAD before returning `up_to_date` without writes.
+GitHub HEAD checks retain the private-repository requirement. Missing/invalid
+serving state or a changed HEAD falls back to full publication with the existing
+HEAD/CAS retry sequence. `reconcileAll()` and admin/topic reconciliation remain
+full repair operations, including blob checks. The fast path does not inspect
+blobs; scheduled optional search-index repair remains independent.
+
 ## Review fixes amendment — 2026-09-29
 
 Search filters are validated by MemoryService only when scope is explicit,

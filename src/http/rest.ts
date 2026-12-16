@@ -11,13 +11,19 @@ export async function rest(request: Request, service: MemoryService, access: Acc
     if (Object.keys(await jsonBody(request, 4096)).length) throw new MemoryError('INVALID_CONTENT', 'Expected an empty object.');
     return json(await service.buildSearchIndex());
   }
+  if (url.pathname === '/api/v1/admin/gc' && request.method === 'POST') {
+    requireWrite(access);
+    const body = await jsonBody(request, 4096);
+    if (Object.keys(body).some(key => key !== 'retain_days')) throw new MemoryError('INVALID_CONTENT', 'Only retain_days is accepted.');
+    return json(await service.collectGarbage(body.retain_days === undefined ? 7 : Number(body.retain_days)));
+  }
   if (url.pathname === '/api/v1/admin/reconcile' && request.method === 'POST') {
     requireWrite(access);
     const body = await jsonBody(request, 4096);
     if (Object.keys(body).length !== 1)
       throw new MemoryError('INVALID_CONTENT', 'Provide either topic or all: true.');
     if (typeof body.topic === 'string') return json(await service.reconcileTopic(body.topic));
-    if (body.all === true) return json(await service.reconcileAll());
+    if (body.all === true) return json(await service.reconcileAll(true));
     throw new MemoryError('INVALID_CONTENT', 'Provide either topic or all: true.');
   }
   if (url.pathname !== '/api/v1/topics' && !url.pathname.startsWith('/api/v1/topics/'))

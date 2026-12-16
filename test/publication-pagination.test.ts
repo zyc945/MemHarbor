@@ -26,9 +26,10 @@ it('keeps pagination pinned across publication, with Unicode filters and more th
   await expect(service.listMemories({ cursor: 'garbage' })).rejects.toMatchObject({ code: 'INVALID_CONTENT' });
 });
 
-it('blocks an old publisher paused after its HEAD check from replacing a newer snapshot', async () => {
+it.each(['reconcileAll', 'reconcileIfChanged'] as const)('blocks an old %s publisher paused after its HEAD check from replacing a newer snapshot', async method => {
   const objects = new Objects(), versions = new Versions(), service = new MemoryService(objects, versions);
   const created = await service.createMemory({ path: 'race', title: 'Race' });
+  await versions.commitFiles(await versions.snapshot(), { 'race/STATE.md': 'pending state' });
   const swap = objects.compareAndSwap.bind(objects);
   let resume!: () => void, reached!: () => void;
   const gate = new Promise<void>(resolve => { resume = resolve; });
@@ -38,10 +39,10 @@ it('blocks an old publisher paused after its HEAD check from replacing a newer s
     if (pause) { pause = false; reached(); await gate; }
     return swap(...args);
   };
-  const old = service.reconcileAll();
+  const old = service[method]();
   await waiting;
   await versions.commitFiles(await versions.snapshot(), { 'race/STATE.md': 'new state' });
-  await service.reconcileAll();
+  await service[method]();
   resume(); await old;
   expect((await service.loadContext({ topic: created.id })).files['STATE.md']).toBe('new state');
 });

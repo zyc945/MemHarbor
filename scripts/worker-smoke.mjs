@@ -24,10 +24,10 @@ try {
     requestInit: { headers: { Authorization: 'Bearer local-read' } },
     fetch: (url, init) => mf.dispatchFetch(String(url), init),
   }));
-  assert.equal((await client.listTools()).tools.length, 9);
+  assert.equal((await client.listTools()).tools.length, 5);
   assert.equal((await client.callTool({ name: 'list_memories', arguments: {} })).structuredContent.topics.length, 0);
-  const denied = await client.callTool({ name: 'create_memory', arguments: { path: 'blocked', title: 'Blocked' } });
-  assert.equal(denied.structuredContent.error, 'FORBIDDEN');
+  const denied = await client.callTool({ name: 'create_memory', arguments: { path: 'blocked', title: 'Blocked' } }).catch(error => ({ isError: true, error }));
+  assert.equal(denied.isError, true);
   assert.equal((await client.listResourceTemplates()).resourceTemplates.length, 2);
   assert.equal(github.calls, 0);
   await client.close();

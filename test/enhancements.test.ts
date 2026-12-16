@@ -156,19 +156,19 @@ it('keeps valid empty indexes usable and rejects malformed payloads and duplicat
   await expect(service.searchMemories({ query: 'first', scope: 'content' }))
     .rejects.toMatchObject({ details: { reason: 'corrupt' } });
 });
-it('builds v2 separately from v1 and preserves metadata cursor fingerprints', async () => {
+it('builds v3 inverted index separately from v1/v2 and preserves metadata cursor fingerprints', async () => {
   const { service, objects } = await fixture();
   const { snapshot } = await readSnapshot(objects), key = searchKey(snapshot.git_commit);
-  const legacyKey = '_search/v1/' + encodeURIComponent(snapshot.git_commit) + '.json';
+  const legacyKey = '_search/v2/' + encodeURIComponent(snapshot.git_commit) + '.json';
   await service.buildSearchIndex();
   const { integrity: _integrity, ...payload } = JSON.parse((await objects.get(key))!.content);
-  await objects.put(legacyKey, JSON.stringify({ ...payload, version: 1 }));
+  await objects.put(legacyKey, JSON.stringify({ ...payload, version: 2 }));
   await objects.delete(key);
   const original = await objects.get(legacyKey);
   await expect(service.searchMemories({ query: 'capsule', scope: 'content' }))
     .rejects.toMatchObject({ details: { reason: 'missing' } });
-  expect(await service.buildSearchIndex()).toMatchObject({ index_version: 2 });
-  expect(key).toBe('_search/v2/' + encodeURIComponent(snapshot.git_commit) + '.json');
+  expect(await service.buildSearchIndex()).toMatchObject({ index_version: 3 });
+  expect(key).toBe('_search/v3/' + encodeURIComponent(snapshot.git_commit) + '.json');
   expect(await objects.get(legacyKey)).toEqual(original);
   const metadata = await service.searchMemories({ query: 'Deploy', scope: 'metadata', path_prefix: '项目', limit: 1 });
   const cursor = JSON.parse(atob(metadata.next_cursor!.replace(/-/g, '+').replace(/_/g, '/')));
@@ -178,9 +178,9 @@ it('builds v2 separately from v1 and preserves metadata cursor fingerprints', as
   const body = await service.searchMemories({ query: 'capsule', scope: 'content', limit: 1 });
   const previous = JSON.parse(atob(body.next_cursor!.replace(/-/g, '+').replace(/_/g, '/')));
   delete previous.filter_hash;
-  previous.filter = JSON.stringify(['search-v1', 'capsule', 'content', null, null, true, 1]);
+  previous.filter = JSON.stringify(['search-v1', 'capsule', 'content', null, null, true, 2]);
   await expect(service.searchMemories({ query: 'capsule', scope: 'content', limit: 1, cursor: btoa(JSON.stringify(previous)) }))
-    .rejects.toMatchObject({ code: 'INVALID_CONTENT', details: { action: 'Restart the search without a cursor.', index_version: 2 } });
+    .rejects.toMatchObject({ code: 'INVALID_CONTENT', details: { action: 'Restart the search without a cursor.', index_version: 3 } });
   expect((await service.searchMemories({ query: 'capsule', scope: 'content', limit: 1, cursor: body.next_cursor! })).topics).toHaveLength(1);
 });
 it('returns separate bounded sections and never truncates complete mode or accepts full budgets', async () => {

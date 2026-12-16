@@ -86,7 +86,7 @@ Without a remote, the vault stays on this machine. Cross-device access and backu
 
 ## Installation options
 
-This folder contains the complete standalone Skill. Keep `SKILL.md`, `agents/`, and all `references/` together. If you received a local copy, install it from its actual absolute path:
+This folder contains the complete standalone Skill. Keep `SKILL.md`, `agents/`, `scripts/`, and all `references/` together. If you received a local copy, install it from its actual absolute path:
 
 ```sh
 npx skills add /absolute/path/memharbor --skill memharbor --agent codex --copy
@@ -100,5 +100,6 @@ Without npm, copy the complete folder to your project's `.agents/skills/memharbo
 - **Vault inaccessible:** check its absolute path and the client's directory permissions.
 - **Save result unknown:** inspect the original topic path and Git history before creating another topic.
 - **Memory missing in a new session:** specify the same vault and check the previous save result.
+- **Unsure whether the vault is well formed:** run `node scripts/vault.mjs lint /absolute/path/memharbor-vault` from this folder (Node.js 18+). It reports paths and reasons only, never memory content.
 
 The bundled [operations reference](references/vault-operations.md) and [memory format](references/vault-format.md) describe the detailed rules (简体中文). Existing MCP users can consult the [connection notes](references/getting-started.md); the quick start above uses local Git.

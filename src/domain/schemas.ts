@@ -16,14 +16,16 @@ export const searchOptionsSchema = z.object({ scope: scopeSchema, status: status
   path_prefix: pathSchema.optional(), include_archived: z.boolean().default(true) })
   .refine(v => v.include_archived || v.status !== 'archived', 'Archived status conflicts with exclusion.');
 export const createSchema = z.object({
-  path: pathSchema, title: z.string().trim().min(1).max(500),
+  path: pathSchema, title: z.string().trim().min(1).max(500).regex(/^[^\r\n]*$/, 'Title must be a single line.'),
   description: z.string().max(4000).optional(),
   aliases: z.array(z.string().min(1).max(500)).max(100).default([]),
   tags: z.array(z.string().min(1).max(100)).max(100).default([]),
   initial_context: z.string().default(''),
   status: statusSchema.default('active'),
+  template: z.enum(['project', 'note']).optional()
+    .describe('Optional topic template: project (default, creates all five files) or note (lean topic with CONTEXT.md and any explicitly provided files).'),
   files: z.partialRecord(fileSchema, z.string()).optional()
-    .describe('Initial Markdown for all five files. CONTEXT.md is body only; server generates UUID/path YAML and title.'),
+    .describe('Initial Markdown for topic files. CONTEXT.md is body only; server generates UUID/path YAML and title.'),
 }).strict().refine(value => !(value.initial_context && value.files?.['CONTEXT.md'] !== undefined),
   'Use either initial_context or files.CONTEXT.md, not both.');
 export const updateSchema = z.object({
@@ -32,9 +34,15 @@ export const updateSchema = z.object({
 }).strict();
 export const checkpointSchema = z.object({
   topic: topicSchema, reason: z.string().trim().min(1).max(1000),
-  expected_commit: z.string().min(1),
+  expected_commit: z.string().min(1).optional()
+    .describe('Repository HEAD from the read. Any later commit, even to another topic, conflicts.'),
+  expected_revisions: z.partialRecord(fileSchema, z.string().min(1).nullable()).optional()
+    .describe('Per-file revisions from the read, one for each file in files; null means the file must not exist yet. Unrelated commits do not conflict.'),
   files: z.partialRecord(fileSchema, z.string()).refine(v => Object.keys(v).length > 0),
-}).strict();
+}).strict().refine(v => (v.expected_commit === undefined) !== (v.expected_revisions === undefined),
+  'Provide either expected_commit or expected_revisions.')
+  .refine(v => !v.expected_revisions || Object.keys(v.expected_revisions).sort().join() === Object.keys(v.files).sort().join(),
+    'expected_revisions must list exactly the files being written.');
 export const moveSchema = z.object({
   topic: topicSchema, path: pathSchema, expected_commit: z.string().min(1),
   reason: z.string().trim().min(1).max(1000),

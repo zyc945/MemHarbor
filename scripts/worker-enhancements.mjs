@@ -49,7 +49,7 @@ try {
     assert.equal(github.calls, calls);
     await client.close(); client = undefined;
   }
-  const indexKey = '_search/v2/' + encodeURIComponent(created.git_commit) + '.json';
+  const indexKey = '_search/v3/' + encodeURIComponent(created.git_commit) + '.json';
   const validIndex = await (await bucket.get(indexKey)).text(), broken = JSON.parse(validIndex);
   broken.blocks = [];
   await bucket.put(indexKey, JSON.stringify(broken));
@@ -57,7 +57,7 @@ try {
   assert.equal(corrupt.error, 'PUBLISH_ERROR'); assert.equal(corrupt.details.component, 'search_index');
   assert.equal((await request('/api/v1/topics?q=Synthetic')).status, 200);
   const repaired = await (await request('/api/v1/admin/search-index', 'POST', {})).json();
-  assert.equal(repaired.index_version, 2);
+  assert.equal(repaired.index_version, 3);
   assert.equal(await (await bucket.get(indexKey)).text(), validIndex);
   const projection = await (await request('/api/v1/index')).json();
   assert.equal(projection.schema_version, 1); assert.ok(!('id' in projection.topics[0]));
@@ -65,5 +65,22 @@ try {
   assert.equal((await request('/webhooks/github', 'POST', {})).status, 404);
   assert.equal((await mf.dispatchFetch('http://localhost/__test/scheduled')).status, 200);
   assert.equal((await request('/api/v1/topics?q=capsule&scope=content')).status, 200);
+  const commits = github.commitCount;
+  for (const damage of ['encoding', 'identity']) {
+    const current = JSON.parse(await (await bucket.get('_current.json')).text());
+    if (damage === 'encoding') await bucket.put(current.key, new Uint8Array([0xff]));
+    else {
+      const manifest = JSON.parse(await (await bucket.get(current.key)).text()), meta = manifest.metadata[created.id];
+      delete manifest.metadata[created.id];
+      manifest.topics[0].id = 'not-a-uuid'; meta.topic = 'not-a-uuid'; manifest.metadata['not-a-uuid'] = meta;
+      await bucket.put(current.key, JSON.stringify(manifest));
+    }
+    assert.equal((await (await request('/api/v1/topics')).json()).error, 'PUBLISH_ERROR');
+    assert.equal((await mf.dispatchFetch('http://localhost/__test/scheduled')).status, 200);
+    const repaired = await (await request('/api/v1/topics/' + created.id)).json();
+    assert.equal(repaired.topic, created.id); assert.equal(repaired.git_commit, created.git_commit);
+    assert.equal(github.commitCount, commits);
+  }
+  console.log('PASS: workerd scheduled publication repairs non-UTF-8 manifests and invalid UUIDs without Git changes.');
   console.log('PASS: workerd enhanced REST, both MCP transports, sidecar maintenance, budgets, projection, disabled webhook and scheduled reconcile against isolated storage.');
 } finally { await client?.close(); await mf.dispose(); }

@@ -28,7 +28,7 @@ for (const access of ['read', 'write']) {
     env: { PATH: process.env.PATH, MEMORY_ACCESS: access, MEMORY_CONTENT_SEARCH: 'true' }, stderr: 'pipe' });
   try {
     await client.connect(transport);
-    assert.equal((await client.listTools()).tools.length, 9);
+    assert.equal((await client.listTools()).tools.length, access === 'read' ? 5 : 9);
     const call = async (name, args = {}) => {
       const result = await client.callTool({ name, arguments: args });
       assert.ok(!result.isError, JSON.stringify(result.structuredContent)); return result.structuredContent;
@@ -47,10 +47,11 @@ for (const access of ['read', 'write']) {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     assert.ok(!searched.isError); assert.equal(searched.structuredContent.total, 1);
+    // Read access does not list write tools, so the client rejects the call before any write.
     const created = await client.callTool({ name: 'create_memory', arguments: { path: 'test/新建', title: 'New synthetic memory',
       files: { 'CONTEXT.md': 'Synthetic background', 'STATE.md': 'Not started', 'DECISIONS.md': 'Keep this decision',
-        'TODO.md': '- [ ] First step', 'SOURCES.md': 'Synthetic source' } } });
-    if (access === 'read') assert.equal(created.structuredContent.error, 'FORBIDDEN');
+        'TODO.md': '- [ ] First step', 'SOURCES.md': 'Synthetic source' } } }).catch(error => ({ isError: true, error }));
+    if (access === 'read') assert.ok(created.isError);
     else {
       assert.ok(!created.isError); assert.equal(created.structuredContent.published, true);
       const id = created.structuredContent.id;

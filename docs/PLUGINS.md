@@ -2,7 +2,7 @@
 
 MemHarbor 提供查找、读取和整理保存记忆的统一入口。插件将 MCP 连接配置和 `memharbor` Skill 放在同一个包里；用户不需要记住 MCP 工具名。读取直接使用工具，保存默认先预览具体草稿，已有明确授权时按授权执行。
 
-插件连接已经部署的 MemHarbor 服务，不会部署 Worker，也不会配置 GitHub 或 Cloudflare。安装前准备服务的 HTTPS `/mcp` 地址与 MemHarbor 访问令牌：只读令牌用于查找，可写令牌用于整理后的保存。不要使用 GitHub PAT。
+插件连接已经部署的 MemHarbor 服务（T2），不会部署 Worker，也不会配置 GitHub 或 Cloudflare。只用本地 Git vault（T0）或本机 stdio（T1）时不需要插件，安装[独立 Skill](SKILLS.md)即可，不要为了满足必填项填写虚构地址。安装前准备服务的 HTTPS `/mcp` 地址与 MemHarbor 访问令牌：只读令牌用于查找，可写令牌用于整理后的保存。不要使用 GitHub PAT。
 
 ## 选择安装方式
 
@@ -87,7 +87,7 @@ Cursor 官方也支持复制插件到 `~/.cursor/plugins/local/memharbor` 后重
 
 > 用 MemHarbor 查找记忆，只读取，不创建或修改数据。
 
-确认能发现工具、认证通过、列表为空或返回预期结果。只读令牌可能仍能发现写工具，但服务端会拒绝写入，工具是否显示不是权限边界。
+确认能发现工具、认证通过、列表为空或返回预期结果。只读令牌只列出五个读工具，写令牌列出九个；服务端仍对每次写入单独校验权限。
 
 再发送：
 

@@ -11,10 +11,12 @@ export async function verifySignature(body: string, signature: string | null, se
   if (!await crypto.subtle.verify('HMAC', key, digest, bytes.encode(body)))
     throw new MemoryError('UNAUTHORIZED', 'Invalid webhook signature.');
 }
+// defer runs the reconcile after responding, so slow publication cannot exceed GitHub's delivery timeout.
 export async function webhook(request: Request, service: MemoryService, config: {
   owner: string; repo: string; branch: string; secret: string;
-}) {
-  const body = await boundedBody(request, 2 * 1024 * 1024);
+}, defer?: (task: ReturnType<MemoryService['reconcileIfChanged']>) => void) {
+  // GitHub caps push payloads at 25 MB.
+  const body = await boundedBody(request, 25 * 1024 * 1024);
   await verifySignature(body, request.headers.get('X-Hub-Signature-256'), config.secret);
   let payload: { repository?: { full_name?: string }; ref?: string };
   try { payload = JSON.parse(body); }
@@ -25,7 +27,9 @@ export async function webhook(request: Request, service: MemoryService, config: 
   if (request.headers.get('X-GitHub-Event') === 'ping') return json({ status: 'ok' });
   if (request.headers.get('X-GitHub-Event') !== 'push' || payload.ref !== 'refs/heads/' + config.branch)
     return json({ status: 'ignored', reason: 'event_or_branch' });
-  // Rebuild from current HEAD, never from the event's historical "after" SHA.
-  // Full refresh also covers truncated push commit lists and removed topics.
-  return json(await service.reconcileAll());
+  // Check current HEAD, never the event's historical "after" SHA.
+  // Changed HEADs still get a full refresh, including removed topics.
+  if (!defer) return json(await service.reconcileIfChanged());
+  defer(service.reconcileIfChanged());
+  return json({ status: 'accepted' }, 202);
 }

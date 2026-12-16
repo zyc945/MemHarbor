@@ -4,14 +4,16 @@ import { LocalObjectStore } from '../store/local';
 import { readSnapshot } from '../r2/snapshot';
 
 const reads = new Set(['listMemories', 'searchMemories', 'resolveMemory', 'readMemoryFile', 'loadContext', 'publicIndex']);
-const writes = new Set(['createMemory', 'updateMemory', 'checkpointMemory', 'moveMemory', 'deleteMemory', 'reconcileAll', 'reconcileTopic']);
+const writes = new Set(['createMemory', 'updateMemory', 'checkpointMemory', 'moveMemory', 'deleteMemory', 'reconcileIfChanged', 'reconcileAll', 'reconcileTopic']);
 export class LocalRuntime {
   readonly core: MemoryService;
   readonly service: MemoryService;
   private queue: Promise<unknown> = Promise.resolve();
   private indexQueued = false;
+  private lastHeadCheck = 0;
   constructor(readonly objects: LocalObjectStore, readonly versions: MemoryVersionStore, maxBytes = 262144,
-    options: ServiceOptions = {}, private report: (result: string) => void = () => {}) {
+    options: ServiceOptions & { headTtlMs?: number } = {}, private report: (result: string) => void = () => {}) {
+    const headTtlMs = options.headTtlMs ?? 0;
     this.core = new MemoryService(objects, versions, maxBytes, undefined, options);
     this.service = new Proxy(this.core, { get: (target, property) => {
       const value = Reflect.get(target, property);
@@ -23,10 +25,16 @@ export class LocalRuntime {
         const before = target.publications;
         try {
           if (reads.has(name) && !input?.cursor) {
-            const current = await readSnapshot(objects);
-            if (await versions.head() !== current.snapshot.git_commit) await target.reconcileAll();
+            const now = Date.now();
+            if (headTtlMs <= 0 || now - this.lastHeadCheck >= headTtlMs) {
+              const current = await readSnapshot(objects);
+              if (await versions.head() !== current.snapshot.git_commit) await target.reconcileAll();
+              this.lastHeadCheck = Date.now();
+            }
           }
-          return await value.apply(target, args);
+          const result = await value.apply(target, args);
+          if (writes.has(name)) this.lastHeadCheck = Date.now();
+          return result;
         } finally { if (target.publications !== before) this.scheduleIndex(); }
       });
     } });

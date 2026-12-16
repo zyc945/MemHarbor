@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
 import { webhook } from '../src/github/webhook';
 import { MemoryService } from '../src/memory/service';
 import { Objects, Versions, ID } from './fakes';
@@ -27,10 +27,26 @@ it('old and duplicate pushes publish current HEAD without making commits', async
   versions.state.files['works/infra/network/CONTEXT.md'] = {
     content: makeContext({ id: ID, path: 'works/infra/network', title: 'Latest', aliases: [], tags: [], status: 'active' }, ''), revision: 'latest',
   };
-  for (let i = 0; i < 2; i++) {
-    await webhook(await request({ repository: { full_name: 'owner/memory' }, ref: 'refs/heads/main', after: 'historical' }), service, config);
-  }
+  const push = async () => webhook(await request({ repository: { full_name: 'owner/memory' }, ref: 'refs/heads/main', after: 'historical' }), service, config);
+  expect(await (await push()).json()).toMatchObject({ status: 'reconciled' });
+  const before = structuredClone(objects.data), reads = versions.reads;
+  const put = vi.spyOn(objects, 'put'), cas = vi.spyOn(objects, 'compareAndSwap');
+  expect(await (await push()).json()).toMatchObject({ status: 'up_to_date' });
+  expect(versions.reads).toBe(reads); expect(objects.data).toEqual(before);
+  expect(put).not.toHaveBeenCalled(); expect(cas).not.toHaveBeenCalled();
   expect((await service.listMemories()).topics[0].title).toBe('Latest');
   expect(versions.commits).toBe(0);
   expect(await objects.get('_current.json')).not.toBeNull();
+});
+it('acknowledges a valid push with 202 and reconciles in the deferred task', async () => {
+  const versions = new Versions(), objects = new Objects(), service = new MemoryService(objects, versions);
+  const tasks: Promise<unknown>[] = [];
+  const response = await webhook(await request({ repository: { full_name: 'owner/memory' }, ref: 'refs/heads/main' }),
+    service, config, task => { tasks.push(task); });
+  expect(response.status).toBe(202);
+  expect(await response.json()).toEqual({ status: 'accepted' });
+  expect(await tasks[0]).toMatchObject({ status: 'reconciled' });
+  const ignored = await webhook(await request({ repository: { full_name: 'owner/memory' }, ref: 'refs/heads/other' }),
+    service, config, task => { tasks.push(task); });
+  expect(ignored.status).toBe(200); expect(tasks).toHaveLength(1);
 });

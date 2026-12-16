@@ -17,19 +17,25 @@ export type TopicMeta = {
   schema_version: 3; topic: string; path: string; git_commit: string; published_at: string;
   files: Partial<Record<MemoryFile, { git_blob_sha: string; size: number }>>;
 };
-export type PublishedSnapshot = MemoryIndex & { metadata: Record<string, TopicMeta> };
+export type Skipped = { path: string; reason: string };
+export type PublishedSnapshot = MemoryIndex & { metadata: Record<string, TopicMeta>; skipped?: Skipped[] };
 export type MemoryObject = { content: string; etag: string; metadata?: Record<string, string> };
 export interface MemoryObjectStore {
   get(key: string): Promise<MemoryObject | null>;
+  // Metadata only. uploaded is an ISO time when the store records one.
+  head(key: string): Promise<{ etag: string; metadata?: Record<string, string>; uploaded?: string } | null>;
   compareAndSwap(key: string, etag: string | null, content: string): Promise<boolean>;
   put(key: string, content: string, metadata?: Record<string, string>): Promise<void>;
   delete(key: string): Promise<void>;
-  list(prefix?: string): Promise<{ key: string }[]>;
+  deleteMany?(keys: string[]): Promise<void>;
+  list(prefix?: string): Promise<{ key: string; uploaded?: string }[]>;
 }
 export type VersionedFile = { content: string; revision: string };
-export type Snapshot = { commit: string; tree: string; files: Record<string, VersionedFile>; updatedAt: string };
+// invalid lists canonical-looking Git files that could not be loaded; their topics are skipped, not fatal.
+export type Snapshot = { commit: string; tree: string; files: Record<string, VersionedFile>; updatedAt: string; invalid?: Skipped[] };
 export interface MemoryVersionStore {
   head(): Promise<string>;
   snapshot(): Promise<Snapshot>;
   commitFiles(base: Snapshot, changes: Record<string, string | null>, message: string): Promise<string>;
+  commitSnapshot?(base: Snapshot, changes: Record<string, string | null>, message: string): Promise<Snapshot>;
 }
