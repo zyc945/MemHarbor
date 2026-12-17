@@ -242,7 +242,7 @@ it('proxies remote MemHarbor endpoints in gateway mode with custom allowHosts an
     const base = `http://127.0.0.1:${gateway.port}`;
     const bootRes = await fetch(base + '/console/bootstrap', {
       method: 'POST',
-      headers: { 'X-MemHarbor-Console': '1' },
+      headers: { 'X-MemHarbor-Console': '1', Origin: 'https://console.internal.test' },
     });
     expect(bootRes.status).toBe(200);
     const boot = await bootRes.json() as { token: string; mode: string; legacy?: boolean };

@@ -79,13 +79,16 @@ export async function startLocalUiServer(options: LocalUiOptions) {
     const out = new Set<string>();
     for (const name of names) {
       out.add(`${name}:${actualPort}`);
-      if (actualPort === 80) out.add(name);
+      if (actualPort === 80 || extraHosts.includes(name)) out.add(name);
     }
     return out;
   };
   const allowedOrigins = () => {
     const out = new Set<string>();
-    for (const host of hostCandidates()) out.add(`http://${host}`);
+    for (const host of hostCandidates()) {
+      out.add(`http://${host}`);
+      out.add(`https://${host}`);
+    }
     return out;
   };
 
