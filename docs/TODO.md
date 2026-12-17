@@ -249,3 +249,10 @@ Details and scope: [new-user verification](evaluation/NEW-USER.md). Earlier remo
 - [x] Verify with `npm run typecheck`, `npm test` (including `test/p0-p1.test.ts`), `npm run test:worker`, `npm run test:stdio`, and `npm run evaluate` (updating `docs/evaluation/service-report.json`).
 - [ ] Upgrade remaining vulnerable dependencies (`@modelcontextprotocol/server`, `zod`, and dev audit advisories) once audited against compatibility tests.
 - [ ] Run real Agent comparative evaluation and native Claude Code / Cursor acceptance with the new local-git `--vault` mode and v3 body search.
+
+## Web Console — 2026-12-17
+
+- [x] Build shared zero-framework Web Console (`src/console/ui/*`, `scripts/build-console.mjs`, `src/console/handler.ts`) with directory tree, metadata/v3 full-text search, programmatic DOM Markdown preview (zero `innerHTML`, strict CSP + Trusted Types, clickable `memory://` links), split editor, pre-save unified diff + commit reason dialog, metadata/create/move/delete dialogs, and admin maintenance (`reconcile` / `search-index` / `gc`).
+- [x] Add authenticated `GET /api/v1/session` capability/access endpoint.
+- [x] Wire Local T1 `memharbor ui` (`src/local/ui-server.ts`, strictly bound to `127.0.0.1` with `Host`/`Origin`/`Sec-Fetch-Site` CSRF isolation and ephemeral session bootstrap) and T2 Worker opt-in `/console` (`MEMORY_CONSOLE_ENABLED=true`, default off).
+- [x] Verify with `npm run build:local`, `npm run typecheck` (server + console DOM tsconfig), `npm test` (including `test/console.test.ts`), `npm run test:worker`, and `npm run test:stdio`.

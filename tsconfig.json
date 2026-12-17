@@ -4,5 +4,6 @@
     "lib": ["ES2022"], "types": ["node"], "strict": true,
     "skipLibCheck": true, "noEmit": true
   },
-  "include": ["src", "test", "worker-configuration.d.ts"]
+  "include": ["src", "test", "worker-configuration.d.ts"],
+  "exclude": ["src/console/ui"]
 }

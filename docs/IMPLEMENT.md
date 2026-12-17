@@ -1,5 +1,12 @@
 # AI Memory Service — Implementation Specification
 
+## Web Console amendment — 2026-12-17
+
+- **Unified Web Console (`src/console/ui/*` + `src/console/handler.ts`)**: Provides a lightweight, zero-framework browser console to browse the directory tree, run metadata/v3 full-text searches, read safe Markdown previews (programmatic DOM construction with zero `innerHTML`, strict CSP + Trusted Types, clickable `memory://topics/<uuid>` links), edit all five memory files (with diff preview + commit reason + optimistic concurrency conflict preservation), create `project`/`note` topics, edit metadata while preserving custom YAML fields, move/delete topics, and run `reconcile`/`search-index`/`gc`.
+- **Dual hosting**:
+  - **Local T1 (`memharbor ui [--vault <dir>] [--port 3777] [--read-only] [--demo]`)**: `src/local/ui-server.ts` binds strictly to `127.0.0.1`, enforces `Host`, `Origin`, and `Sec-Fetch-Site` isolation, and authenticates the local browser via an ephemeral per-launch session token (`POST /console/bootstrap` with `X-MemHarbor-Console: 1`).
+  - **Remote T2 (`/console`)**: Disabled by default (`MEMORY_CONSOLE_ENABLED=false`). When explicitly enabled (`MEMORY_CONSOLE_ENABLED=true`), serves the static console shell with strict security headers; users authenticate with their existing `MEMORY_READ_TOKEN` or `MEMORY_WRITE_TOKEN` via `GET /api/v1/session` (read tokens lock the UI to read-only).
+
 ## P0 & P1 improvements amendment — 2026-11-29
 
 - **Local Git stdio backend & CLI (`T1 local-git`)**: `src/local/git-store.ts` adds `LocalGitVersionStore` so T1 stdio (`--vault <dir>` or `MEMHARBOR_VAULT`) can serve a local Git memory vault directly without GitHub credentials or cloud storage, using atomic non-forced `git update-ref` commits and selective working-tree synchronization. `src/local/main.ts` adds `init` (creates/checks a vault and prints Codex/Claude Code/Cursor MCP snippets) and `doctor` subcommands, defaults `MEMORY_CONTENT_SEARCH` to `true` for local T1 (still opt-in `false` by default on T2), and adds optional `MEMORY_HEAD_TTL_MS`.

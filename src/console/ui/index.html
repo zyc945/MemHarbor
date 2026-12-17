@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MemHarbor Console</title>
+  <link rel="stylesheet" href="/console/app.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <strong>MemHarbor</strong>
+        <span id="mode-badge" class="badge">Connecting…</span>
+        <span id="access-badge" class="badge muted-badge" hidden></span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-refresh" type="button" class="btn ghost" title="刷新列表">刷新</button>
+        <button id="btn-new" type="button" class="btn primary" hidden>新建记忆</button>
+        <button id="btn-admin" type="button" class="btn ghost" hidden>运维</button>
+        <label class="sr-only" for="theme-select">主题</label>
+        <select id="theme-select" class="select" aria-label="主题">
+          <option value="system">跟随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
+        <button id="btn-auth" type="button" class="btn ghost" hidden>连接令牌</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="记忆目录与检索">
+        <div class="search-panel">
+          <form id="search-form" class="search-row">
+            <label for="search-input" class="sr-only">搜索记忆</label>
+            <input id="search-input" type="search" placeholder="搜索标题、路径、标签或正文…" autocomplete="off">
+            <button type="submit" class="btn">搜索</button>
+          </form>
+          <div class="filter-row">
+            <label for="scope-select" class="sr-only">检索范围</label>
+            <select id="scope-select" class="select compact" aria-label="检索范围">
+              <option value="all">全部（元数据+正文）</option>
+              <option value="content">仅正文 (v3)</option>
+              <option value="metadata">仅元数据</option>
+            </select>
+            <label for="status-select" class="sr-only">状态筛选</label>
+            <select id="status-select" class="select compact" aria-label="状态筛选">
+              <option value="">全部状态</option>
+              <option value="active">active</option>
+              <option value="paused">paused</option>
+              <option value="completed">completed</option>
+              <option value="archived">archived</option>
+            </select>
+          </div>
+          <label class="checkbox-row">
+            <input id="include-archived" type="checkbox" checked>
+            <span>搜索包含 archived</span>
+          </label>
+        </div>
+
+        <div id="skipped-banner" class="banner warn" hidden></div>
+        <div class="sidebar-meta">
+          <span id="topic-count">0 条记忆</span>
+          <span id="commit-short" class="mono muted"></span>
+        </div>
+        <nav id="topic-tree" class="topic-tree" aria-label="记忆主题列表"></nav>
+        <div id="load-more-wrap" class="load-more-wrap" hidden>
+          <button id="btn-load-more" type="button" class="btn ghost full">加载更多</button>
+        </div>
+      </aside>
+
+      <main class="main" aria-label="记忆详情与编辑">
+        <div id="empty-state" class="empty-state">
+          <h2>选择一条记忆开始浏览</h2>
+          <p class="muted">左侧可按目录树浏览或使用关键词检索。所有编辑均先展示 Diff 并要求填写提交理由，保持 Git 权威历史可追溯。</p>
+        </div>
+
+        <section id="topic-view" class="topic-view" hidden>
+          <div class="topic-header">
+            <div class="topic-heading">
+              <div id="topic-path" class="breadcrumb mono"></div>
+              <div class="title-line">
+                <h1 id="topic-title"></h1>
+                <span id="topic-status" class="status-pill"></span>
+              </div>
+              <p id="topic-desc" class="topic-desc" hidden></p>
+              <div class="meta-chips">
+                <span id="topic-id-wrap" class="chip mono"></span>
+                <button id="btn-copy-uri" type="button" class="btn tiny ghost">复制 URI</button>
+                <span id="topic-updated" class="muted tiny-text"></span>
+              </div>
+              <div id="topic-tags" class="tag-row"></div>
+            </div>
+            <div class="topic-actions">
+              <button id="btn-edit-meta" type="button" class="btn ghost" hidden>编辑元数据</button>
+              <button id="btn-move" type="button" class="btn ghost" hidden>移动路径</button>
+              <button id="btn-delete" type="button" class="btn danger-ghost" hidden>删除</button>
+            </div>
+          </div>
+
+          <div id="conflict-banner" class="banner error" hidden></div>
+
+          <div class="file-bar">
+            <div id="file-tabs" class="file-tabs" role="tablist" aria-label="记忆文件"></div>
+            <div class="view-controls">
+              <div class="segmented" role="group" aria-label="视图模式">
+                <button type="button" data-view="preview" class="seg active">预览</button>
+                <button type="button" data-view="split" class="seg" hidden>分栏</button>
+                <button type="button" data-view="edit" class="seg" hidden>编辑</button>
+              </div>
+              <button id="btn-discard" type="button" class="btn ghost" hidden>放弃更改</button>
+              <button id="btn-save" type="button" class="btn primary" hidden>审阅并保存</button>
+            </div>
+          </div>
+
+          <div id="missing-file-bar" class="missing-file-bar" hidden>
+            <span id="missing-file-text">该主题尚未创建此可选文件。</span>
+            <button id="btn-init-file" type="button" class="btn primary" hidden>创建此文件</button>
+          </div>
+
+          <div id="editor-panes" class="editor-panes view-preview">
+            <div id="editor-col" class="editor-col">
+              <label for="file-editor" class="sr-only">Markdown 正文编辑</label>
+              <textarea id="file-editor" spellcheck="false" aria-label="Markdown 正文"></textarea>
+              <div class="editor-footer">
+                <span id="byte-counter" class="mono muted tiny-text">0 B</span>
+                <span id="dirty-indicator" class="tiny-text"></span>
+              </div>
+            </div>
+            <article id="preview-col" class="preview-col markdown-body"></article>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <!-- Auth Dialog (T2 Remote Token Sign-in) -->
+  <dialog id="dialog-auth" aria-labelledby="auth-title">
+    <h1 id="auth-title">连接到 MemHarbor 服务</h1>
+    <p class="muted">输入当前服务的 Read 或 Write Bearer 令牌。令牌仅用于当前浏览器请求头，不会写入服务器或页面 HTML。</p>
+    <form id="form-auth" class="modal-form">
+      <label for="input-token">Bearer Token</label>
+      <input id="input-token" type="password" required autocomplete="off" autofocus placeholder="MEMORY_READ_TOKEN 或 MEMORY_WRITE_TOKEN">
+      <label class="checkbox-row">
+        <input id="input-remember-tab" type="checkbox">
+        <span>在当前标签页保留（sessionStorage，关闭标签页自动清除）</span>
+      </label>
+      <div id="auth-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button id="btn-auth-cancel" type="button" class="btn ghost">取消</button>
+        <button type="submit" class="btn primary">连接</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Create Topic Dialog -->
+  <dialog id="dialog-create" closedby="any" aria-labelledby="create-title">
+    <h1 id="create-title">新建记忆主题</h1>
+    <form id="form-create" class="modal-form">
+      <label for="create-path">目录路径（Unicode，如 工作/基础设施/网络）</label>
+      <input id="create-path" type="text" required autofocus placeholder="工作/项目/新主题">
+      <label for="create-heading">标题</label>
+      <input id="create-heading" type="text" required placeholder="简洁明了的主题标题">
+      <div class="two-col">
+        <div>
+          <label for="create-template">模板</label>
+          <select id="create-template" class="select full">
+            <option value="project">project（完整五文件）</option>
+            <option value="note">note（精简 CONTEXT.md）</option>
+          </select>
+        </div>
+        <div>
+          <label for="create-status">状态</label>
+          <select id="create-status" class="select full">
+            <option value="active">active</option>
+            <option value="paused">paused</option>
+            <option value="completed">completed</option>
+            <option value="archived">archived</option>
+          </select>
+        </div>
+      </div>
+      <label for="create-desc">简短描述（可选）</label>
+      <input id="create-desc" type="text" placeholder="一句话概括用途">
+      <div class="two-col">
+        <div>
+          <label for="create-aliases">别名（逗号分隔，可选）</label>
+          <input id="create-aliases" type="text" placeholder="别名A, 别名B">
+        </div>
+        <div>
+          <label for="create-tags">标签（逗号分隔，可选）</label>
+          <input id="create-tags" type="text" placeholder="infra, decision">
+        </div>
+      </div>
+      <label for="create-context">CONTEXT.md 初始正文（可选）</label>
+      <textarea id="create-context" rows="5" placeholder="稳定背景、约束与目标…"></textarea>
+      <div id="create-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close="dialog-create">取消</button>
+        <button type="submit" class="btn primary">创建并提交</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Review & Save Diff Dialog -->
+  <dialog id="dialog-save" aria-labelledby="save-title" class="dialog-wide">
+    <h1 id="save-title">审阅变更并提交</h1>
+    <p id="save-summary" class="muted"></p>
+    <div id="save-diff" class="diff-viewer"></div>
+    <form id="form-save" class="modal-form">
+      <label for="save-reason">提交理由（将写入 Git commit message）</label>
+      <input id="save-reason" type="text" required autofocus maxlength="1000" placeholder="例如：更新排障结论并勾选已完成待办">
+      <div id="save-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close="dialog-save">返回编辑</button>
+        <button type="submit" class="btn primary">确认提交</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Edit Metadata Dialog -->
+  <dialog id="dialog-meta" closedby="any" aria-labelledby="meta-title">
+    <h1 id="meta-title">编辑主题元数据</h1>
+    <p class="muted">修改将写入 CONTEXT.md 的 YAML 头并保留自定义字段；点击“预览变更”后可查看 Diff 再提交。</p>
+    <form id="form-meta" class="modal-form">
+      <label for="meta-heading">标题</label>
+      <input id="meta-heading" type="text" required autofocus>
+      <label for="meta-status">状态</label>
+      <select id="meta-status" class="select full">
+        <option value="active">active</option>
+        <option value="paused">paused</option>
+        <option value="completed">completed</option>
+        <option value="archived">archived</option>
+      </select>
+      <label for="meta-desc">描述</label>
+      <input id="meta-desc" type="text">
+      <label for="meta-aliases">别名（逗号分隔）</label>
+      <input id="meta-aliases" type="text">
+      <label for="meta-tags">标签（逗号分隔）</label>
+      <input id="meta-tags" type="text">
+      <div id="meta-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close="dialog-meta">取消</button>
+        <button type="submit" class="btn primary">应用到草稿并预览 Diff</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Move Topic Dialog -->
+  <dialog id="dialog-move" closedby="any" aria-labelledby="move-title">
+    <h1 id="move-title">移动主题路径</h1>
+    <p class="muted">仅移动本主题直属规范文件并更新 YAML path，保持 UUID 和子主题不变。</p>
+    <form id="form-move" class="modal-form">
+      <label for="move-path">目标路径</label>
+      <input id="move-path" type="text" required autofocus>
+      <label for="move-reason">移动理由</label>
+      <input id="move-reason" type="text" required maxlength="1000" placeholder="例如：归类到基础设施目录">
+      <div id="move-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close="dialog-move">取消</button>
+        <button type="submit" class="btn primary">确认移动</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Delete Topic Confirmation Dialog -->
+  <dialog id="dialog-delete" aria-labelledby="delete-title">
+    <h1 id="delete-title">删除记忆主题？</h1>
+    <p id="delete-warning" class="muted"></p>
+    <form id="form-delete" class="modal-form">
+      <label for="delete-confirm-path">请输入完整路径以确认删除</label>
+      <input id="delete-confirm-path" type="text" required autocomplete="off">
+      <div id="delete-error" class="form-error" role="alert"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-close="dialog-delete" autofocus>取消</button>
+        <button type="submit" class="btn danger">确认删除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Admin / Maintenance Dialog -->
+  <dialog id="dialog-admin" closedby="any" aria-labelledby="admin-title" class="dialog-wide">
+    <h1 id="admin-title">维护与索引管理</h1>
+    <p class="muted">所有运维操作均不修改 Git 权威历史，仅重建或清理派生快照与索引。</p>
+    <div class="admin-grid">
+      <div class="admin-card">
+        <h2>全量同步与核验（Reconcile）</h2>
+        <p class="muted tiny-text">重读所有规范文件与 Blob 内容，修复损坏快照并列出被跳过的异常主题。</p>
+        <button id="btn-admin-reconcile" type="button" class="btn">执行 Reconcile</button>
+      </div>
+      <div class="admin-card">
+        <h2>重建 v3 正文索引</h2>
+        <p class="muted tiny-text">为当前固定快照构建倒排正文检索索引（需服务端启用 MEMORY_CONTENT_SEARCH）。</p>
+        <button id="btn-admin-index" type="button" class="btn">构建正文索引</button>
+      </div>
+      <div class="admin-card">
+        <h2>保留期垃圾回收（GC）</h2>
+        <p class="muted tiny-text">清理超过保留天数且未被保留快照引用的旧快照、Blob 和旧索引。</p>
+        <div class="inline-row">
+          <label for="gc-days" class="sr-only">保留天数</label>
+          <input id="gc-days" type="number" min="2" max="3650" value="7" class="num-input">
+          <span class="tiny-text muted">天</span>
+          <button id="btn-admin-gc" type="button" class="btn">执行 GC</button>
+        </div>
+      </div>
+    </div>
+    <pre id="admin-output" class="admin-output" hidden></pre>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close="dialog-admin">关闭</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="/console/app.js"></script>
+</body>
+</html>

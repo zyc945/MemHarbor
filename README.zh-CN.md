@@ -118,9 +118,9 @@ npm run demo
 
 ## 存储与服务选择
 
-T1 先运行 `npm run build:local`，可直接挂载**本地 Git 记忆库**：客户端启动 `node /absolute/path/dist/local/main.mjs --vault /path/to/vault`（无需 GitHub PAT 或云账号；运行 `npm run init:local` 可一键建库并生成 Codex / Claude Code / Cursor 配置，运行 `node dist/local/main.mjs doctor --vault /path/to/vault` 可体检）；若不传 `--vault`，则通过安全环境提供 `GITHUB_OWNER`、`GITHUB_REPO`、`GITHUB_TOKEN`（可选 `GITHUB_BRANCH`）。本机 T1 默认开启 v3 倒排正文检索（设 `MEMORY_CONTENT_SEARCH=false` 可关闭），支持可选 `MEMORY_HEAD_TTL_MS`。默认只读，授权写入者设 `MEMORY_ACCESS=write`。`--check` 做只读配置/读取预检，`--demo` 使用无凭证、不连接 GitHub 的临时合成数据；都不证明远程写权限。MCP 不要经会向 stdout 打印启动提示的 npm 命令启动。
+T1 先运行 `npm run build:local`，可直接挂载**本地 Git 记忆库**：客户端启动 `node /absolute/path/dist/local/main.mjs --vault /path/to/vault`（无需 GitHub PAT 或云账号；运行 `npm run init:local` 可一键建库并生成 Codex / Claude Code / Cursor 配置，运行 `npm run ui:local -- --vault /path/to/vault` 可在 `http://127.0.0.1:3777/console` 启动本机 Web Console 浏览和编辑记忆，运行 `node dist/local/main.mjs doctor --vault /path/to/vault` 可体检）；若不传 `--vault`，则通过安全环境提供 `GITHUB_OWNER`、`GITHUB_REPO`、`GITHUB_TOKEN`（可选 `GITHUB_BRANCH`）。本机 T1 默认开启 v3 倒排正文检索（设 `MEMORY_CONTENT_SEARCH=false` 可关闭），支持可选 `MEMORY_HEAD_TTL_MS`。默认只读，授权写入者设 `MEMORY_ACCESS=write`。`--check` 做只读配置/读取预检，`--demo` 使用无凭证、不连接 GitHub 的临时合成数据；都不证明远程写权限。MCP 不要经会向 stdout 打印启动提示的 npm 命令启动。
 
-已有 UUID/schema 3 部署保留配置、九工具、默认完整读取和 Webhook secret。T2 显式 `MEMORY_CONTENT_SEARCH=true` 启用独立 v3 倒排正文索引（`_search/v3/<git_commit>.json`），以 WRITE 调用 `POST /api/v1/admin/search-index`（`{}`）可准备固定快照；索引失败不改变基础发布成功。`CONTEXT.md` 允许并保留自定义 YAML 字段（兼容 Obsidian 等笔记工具）；`create_memory` 支持可选 `template: "note"` 创建精简单文件主题。新时间/来源约定只是可选正文，不新增必填 YAML 字段。新安装可用[独立 Cron 示例](wrangler.cron.example.jsonc)，每 15 分钟按 UTC 同步；旧部署自行显式选择。回滚只撤回应用及新增配置，保留当前 Git/R2 数据。
+已有 UUID/schema 3 部署保留配置、九工具、默认完整读取和 Webhook secret。T2 显式 `MEMORY_CONTENT_SEARCH=true` 启用独立 v3 倒排正文索引（`_search/v3/<git_commit>.json`）；显式 `MEMORY_CONSOLE_ENABLED=true` 可开启内置 `/console` Web Console（默认关闭，使用 `MEMORY_READ_TOKEN` 或 `MEMORY_WRITE_TOKEN` 登录）；以 WRITE 调用 `POST /api/v1/admin/search-index`（`{}`）可准备固定快照；索引失败不改变基础发布成功。`CONTEXT.md` 允许并保留自定义 YAML 字段（兼容 Obsidian 等笔记工具）；`create_memory` 支持可选 `template: "note"` 创建精简单文件主题。新时间/来源约定只是可选正文，不新增必填 YAML 字段。新安装可用[独立 Cron 示例](wrangler.cron.example.jsonc)，每 15 分钟按 UTC 同步；旧部署自行显式选择。回滚只撤回应用及新增配置，保留当前 Git/R2 数据。
 
 ## 配置指南
 

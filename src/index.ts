@@ -10,6 +10,7 @@ import { rest } from './http/rest';
 import { boundedBody } from './http/body';
 import { mcp } from './mcp/server';
 import { flag } from './config';
+import { isConsolePath, serveConsole } from './console/handler';
 function createService(env: Env, audit: AuditFields = {}) {
   const maxBytes = Number(env.MAX_FILE_BYTES);
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 262144)
@@ -42,6 +43,15 @@ export default {
         result = 'ok';
         return json({ status: 'ok', version: '0.1.0' });
       }
+      if (isConsolePath(url.pathname)) {
+        operation = 'console';
+        if (!flag(env.MEMORY_CONSOLE_ENABLED, false)) throw new MemoryError('NOT_FOUND', 'Console is disabled.');
+        const consoleRes = serveConsole(request);
+        if (!consoleRes) throw new MemoryError('NOT_FOUND', 'Route not found.');
+        result = String(consoleRes.status);
+        consoleRes.headers.set('X-Request-Id', requestId);
+        return consoleRes;
+      }
       const origin = request.headers.get('Origin');
       if (origin && origin !== url.origin) throw new MemoryError('FORBIDDEN', 'Cross-origin requests are not allowed.');
       const isWebhook = url.pathname === '/webhooks/github' && request.method === 'POST';
@@ -70,7 +80,7 @@ export default {
           response = await mcp(request, service, access, code => { audit.result = code; });
         } else {
           operation = 'rest';
-          response = await rest(request, service, access);
+          response = await rest(request, service, access, { mode: 'worker' });
         }
       }
       if (service.publications && service.options.contentSearch && ctx) {

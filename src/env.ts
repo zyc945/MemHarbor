@@ -5,4 +5,5 @@ export type Env = Cloudflare.Env & {
   GITHUB_WEBHOOK_SECRET?: string;
   MEMORY_CONTENT_SEARCH?: string | boolean;
   MEMORY_WEBHOOK_ENABLED?: string | boolean;
+  MEMORY_CONSOLE_ENABLED?: string | boolean;
 };

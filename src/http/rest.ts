@@ -3,8 +3,16 @@ import type { MemoryService } from '../memory/service';
 import { requireWrite, type Access } from '../auth/bearer';
 import { jsonBody } from './body';
 import { json } from './responses';
-export async function rest(request: Request, service: MemoryService, access: Access): Promise<Response> {
+export async function rest(request: Request, service: MemoryService, access: Access, meta: { mode?: string } = {}): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname === '/api/v1/session' && request.method === 'GET') {
+    return json({
+      access,
+      content_search: Boolean(service.options.contentSearch),
+      max_file_bytes: service.maxBytes,
+      ...(meta.mode ? { mode: meta.mode } : {}),
+    });
+  }
   if (url.pathname === '/api/v1/index' && request.method === 'GET') return json(await service.publicIndex());
   if (url.pathname === '/api/v1/admin/search-index' && request.method === 'POST') {
     requireWrite(access);

@@ -1,13 +1,14 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from '../mcp/server';
 import { GitHubVersionStore } from '../github/client';
 import { LocalObjectStore } from '../store/local';
 import { LocalRuntime } from './runtime';
 import { LocalGitVersionStore, initLocalVault } from './git-store';
+import { startLocalUiServer } from './ui-server';
 import { flag } from '../config';
 import { MemoryError, safeError } from '../domain/errors';
 import { syntheticVersions } from './synthetic';
@@ -134,18 +135,85 @@ async function runDoctor(args: string[]) {
   }));
 }
 
+async function runUi(args: string[]) {
+  let vault = process.env.MEMHARBOR_VAULT;
+  let demo = false;
+  let port = 3777;
+  let readOnly = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--vault') {
+      vault = args[++i];
+      if (!vault) throw new MemoryError('INVALID_CONTENT', '--vault requires a directory path.');
+    } else if (arg === '--port') {
+      port = Number(args[++i]);
+      if (!Number.isSafeInteger(port) || port < 0 || port > 65535)
+        throw new MemoryError('INVALID_CONTENT', '--port must be an integer from 0 to 65535.');
+    } else if (arg === '--read-only') {
+      readOnly = true;
+    } else if (arg === '--demo') {
+      demo = true;
+    } else {
+      throw new MemoryError('INVALID_CONTENT', 'Usage: ui [--vault <dir>] [--port 3777] [--read-only] [--demo]');
+    }
+  }
+  const envAccess = process.env.MEMORY_ACCESS;
+  if (envAccess && envAccess !== 'read' && envAccess !== 'write')
+    throw new MemoryError('INVALID_CONTENT', 'MEMORY_ACCESS must be read or write.');
+  const access: 'read' | 'write' = readOnly ? 'read' : (envAccess as 'read' | 'write' | undefined) ?? 'write';
+
+  const localGit = !demo && Boolean(vault);
+  const missing = ['GITHUB_OWNER', 'GITHUB_REPO', 'GITHUB_TOKEN'].filter(key => !process.env[key]);
+  if (!demo && !localGit && missing.length) {
+    console.error(JSON.stringify({
+      error: 'CONFIGURATION', missing,
+      hint: 'Pass --vault <dir> (or run "init") for local Git mode, --demo for synthetic preview, or set GitHub env vars.',
+    }));
+    process.exitCode = 1; return;
+  }
+
+  const maxBytes = number('MAX_FILE_BYTES', 262144, 262144);
+  const objects = new LocalObjectStore(number('MEMORY_LOCAL_CACHE_BYTES', 32 * 1024 * 1024, 256 * 1024 * 1024));
+  const maxSnapshotBytes = number('MEMORY_SNAPSHOT_BYTES', 8 * 1024 * 1024, 64 * 1024 * 1024);
+  const versions = demo
+    ? await syntheticVersions()
+    : localGit
+      ? new LocalGitVersionStore({ dir: vault!, maxBytes, maxSnapshotBytes, cache: objects })
+      : new GitHubVersionStore({
+          owner: process.env.GITHUB_OWNER!, repo: process.env.GITHUB_REPO!,
+          branch: process.env.GITHUB_BRANCH ?? 'main', token: process.env.GITHUB_TOKEN!, maxBytes, cache: objects,
+          maxCacheBytes: number('MEMORY_GITHUB_CACHE_BYTES', 4 * 1024 * 1024, 64 * 1024 * 1024),
+          maxSnapshotBytes,
+        });
+  const contentSearch = flag(process.env.MEMORY_CONTENT_SEARCH, true);
+  const headTtlMs = number('MEMORY_HEAD_TTL_MS', 0, 300_000, 0);
+  const runtime = new LocalRuntime(objects, versions, maxBytes, {
+    contentSearch,
+    headTtlMs,
+    searchLimits: { inputBytes: 4 * 1024 * 1024, outputBytes: 8 * 1024 * 1024, blocks: 10000 },
+  }, result => console.error(JSON.stringify({ result })));
+  await runtime.initialize();
+  const mode = demo ? 'demo' : localGit ? 'local-git' : 'github';
+  const label = demo ? 'synthetic' : localGit ? basename(resolve(vault!)) : `${process.env.GITHUB_OWNER}/${process.env.GITHUB_REPO}`;
+  const server = await startLocalUiServer({ runtime, access, mode, label, port });
+  console.log(`MemHarbor Web Console (${mode}, ${access}) listening on ${server.url}`);
+  console.log('Bound strictly to 127.0.0.1. Press Ctrl+C to stop.');
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
-    console.log(`MemHarbor local CLI & stdio MCP server (Node.js 22+)
+    console.log(`MemHarbor local CLI, Web Console & stdio MCP server (Node.js 22+)
 
 Usage:
   memharbor init [dir] [--client codex|claude-code|cursor|all] [--read-only]
+  memharbor ui [--vault <dir>] [--port 3777] [--read-only] [--demo]
   memharbor doctor [--vault <dir>]
   memharbor --vault <dir> [--check]
   memharbor [--demo] [--check]
 
 Modes:
+  ui             Start a localhost-only (127.0.0.1) Web Console to browse, search, edit and manage memories.
   --vault <dir>  Use a local Git memory vault directly (or set MEMHARBOR_VAULT). No GitHub PAT or cloud account required.
   --demo         Temporary synthetic data; no GitHub credentials or persistent storage.
   --check        Check configuration and repository reads, then exit; does not verify writes.
@@ -155,13 +223,14 @@ Environment:
   MEMHARBOR_VAULT          Path to a local Git memory vault (alternative to --vault).
   GITHUB_OWNER/REPO/TOKEN  GitHub mode credentials (used when --vault / --demo are omitted).
   GITHUB_BRANCH            GitHub branch (default: main).
-  MEMORY_ACCESS            read (default) or write.
+  MEMORY_ACCESS            read (default for stdio) or write (default for ui unless --read-only).
   MEMORY_CONTENT_SEARCH    true (default for local T1) or false.
   MEMORY_HEAD_TTL_MS       Optional HEAD refresh cache window in ms (default: 0).`);
     return;
   }
   if (args[0] === 'init') return runInit(args.slice(1));
   if (args[0] === 'doctor') return runDoctor(args.slice(1));
+  if (args[0] === 'ui') return runUi(args.slice(1));
 
   let demo = false, check = false;
   let vault = process.env.MEMHARBOR_VAULT;
