@@ -1,20 +1,46 @@
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { equalSecret, type Access } from '../auth/bearer';
+import { equalSecret, requireWrite, type Access } from '../auth/bearer';
 import { MemoryError } from '../domain/errors';
 import { errorResponse, json } from '../http/responses';
 import { rest } from '../http/rest';
 import { isConsolePath, serveConsole } from '../console/handler';
 import type { LocalRuntime } from './runtime';
 
+export type RemoteTarget = {
+  baseUrl: string;
+  token: string;
+  contentSearch?: boolean;
+  maxFileBytes?: number;
+  legacy?: boolean;
+};
+
 export type LocalUiOptions = {
-  runtime: LocalRuntime;
+  runtime?: LocalRuntime;
+  remote?: RemoteTarget;
   access: Access;
-  mode: 'local-git' | 'github' | 'demo';
+  mode: 'local-git' | 'github' | 'demo' | 'remote';
   label?: string;
+  host?: string;
+  allowHosts?: string[];
   port?: number;
 };
+
+function isTailscaleIp(address: string): boolean {
+  const ip = address.startsWith('::ffff:') ? address.slice(7) : address;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip);
+  if (v4) {
+    const a = Number(v4[1]), b = Number(v4[2]);
+    return a === 100 && b >= 64 && b <= 127;
+  }
+  return ip.toLowerCase().startsWith('fd7a:115c:a1e0:');
+}
+
+function isLoopbackIp(address: string): boolean {
+  const ip = address.startsWith('::ffff:') ? address.slice(7) : address;
+  return ip === '127.0.0.1' || ip === '::1';
+}
 
 async function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | undefined> {
   if (req.method === 'GET' || req.method === 'HEAD') return undefined;
@@ -37,21 +63,49 @@ function sendResponse(res: ServerResponse, response: Response) {
 }
 
 export async function startLocalUiServer(options: LocalUiOptions) {
+  if (!options.runtime && !options.remote)
+    throw new MemoryError('INTERNAL_ERROR', 'UI server requires either a local runtime or remote target.');
+
   const token = randomBytes(32).toString('hex');
-  const maxBody = options.runtime.core.maxBytes * 30 + 32768;
+  const bindHost = options.host ?? '127.0.0.1';
+  const tailscaleGuard = isTailscaleIp(bindHost);
+  const maxFileBytes = options.runtime?.core.maxBytes ?? options.remote?.maxFileBytes ?? 262144;
+  const maxBody = maxFileBytes * 30 + 32768;
   let actualPort = options.port ?? 3777;
 
-  const allowedHosts = () => new Set([`127.0.0.1:${actualPort}`, `localhost:${actualPort}`]);
-  const allowedOrigins = () => new Set([`http://127.0.0.1:${actualPort}`, `http://localhost:${actualPort}`]);
+  const extraHosts = (options.allowHosts ?? []).map(h => h.trim().replace(/\.$/, '').toLowerCase()).filter(Boolean);
+  const hostCandidates = () => {
+    const names = new Set(['127.0.0.1', 'localhost', bindHost.toLowerCase(), ...extraHosts]);
+    const out = new Set<string>();
+    for (const name of names) {
+      out.add(`${name}:${actualPort}`);
+      if (actualPort === 80) out.add(name);
+    }
+    return out;
+  };
+  const allowedOrigins = () => {
+    const out = new Set<string>();
+    for (const host of hostCandidates()) out.add(`http://${host}`);
+    return out;
+  };
+
+  const contentSearch = options.runtime ? Boolean(options.runtime.core.options.contentSearch) : Boolean(options.remote?.contentSearch);
+  const legacy = Boolean(options.remote?.legacy);
 
   const server = createHttpServer(async (req, res) => {
     try {
-      const host = req.headers.host ?? '';
-      if (!allowedHosts().has(host)) {
+      const remoteAddr = req.socket.remoteAddress ?? '';
+      if (tailscaleGuard && !isTailscaleIp(remoteAddr) && !isLoopbackIp(remoteAddr)) {
+        sendResponse(res, errorResponse(new MemoryError('FORBIDDEN', 'Client IP is outside allowed Tailscale network.')));
+        return;
+      }
+
+      const host = (req.headers.host ?? '').toLowerCase();
+      if (!hostCandidates().has(host)) {
         sendResponse(res, errorResponse(new MemoryError('FORBIDDEN', 'Invalid Host header.')));
         return;
       }
-      const origin = req.headers.origin;
+      const origin = req.headers.origin?.toLowerCase();
       if (origin && !allowedOrigins().has(origin)) {
         sendResponse(res, errorResponse(new MemoryError('FORBIDDEN', 'Cross-origin requests are not allowed.')));
         return;
@@ -107,9 +161,10 @@ export async function startLocalUiServer(options: LocalUiOptions) {
         sendResponse(res, json({
           token,
           access: options.access,
-          content_search: Boolean(options.runtime.core.options.contentSearch),
-          max_file_bytes: options.runtime.core.maxBytes,
+          content_search: contentSearch,
+          max_file_bytes: maxFileBytes,
           mode: options.mode,
+          ...(legacy ? { legacy: true } : {}),
           ...(options.label ? { label: options.label } : {}),
         }));
         return;
@@ -121,7 +176,43 @@ export async function startLocalUiServer(options: LocalUiOptions) {
         return;
       }
 
-      const response = await rest(request, options.runtime.service, options.access, { mode: options.mode });
+      if (options.remote) {
+        if (url.pathname === '/api/v1/session' && req.method === 'GET') {
+          sendResponse(res, json({
+            access: options.access,
+            content_search: contentSearch,
+            max_file_bytes: maxFileBytes,
+            mode: options.mode,
+            ...(legacy ? { legacy: true } : {}),
+          }));
+          return;
+        }
+        if (!url.pathname.startsWith('/api/v1/')) {
+          sendResponse(res, errorResponse(new MemoryError('NOT_FOUND', 'Route not found.')));
+          return;
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') requireWrite(options.access);
+        const upstreamUrl = options.remote.baseUrl.replace(/\/+$/, '') + url.pathname + url.search;
+        const upstreamHeaders: Record<string, string> = {
+          Authorization: 'Bearer ' + options.remote.token,
+          Accept: 'application/json',
+        };
+        const ct = headers.get('Content-Type');
+        if (ct) upstreamHeaders['Content-Type'] = ct;
+        const upstream = await fetch(upstreamUrl, {
+          method: req.method ?? 'GET',
+          headers: upstreamHeaders,
+          body: body ? new Uint8Array(body) : undefined,
+        });
+        const respHeaders = new Headers({
+          'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        sendResponse(res, new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: respHeaders }));
+        return;
+      }
+
+      const response = await rest(request, options.runtime!.service, options.access, { mode: options.mode });
       sendResponse(res, response);
     } catch (error) {
       sendResponse(res, errorResponse(error));
@@ -130,15 +221,16 @@ export async function startLocalUiServer(options: LocalUiOptions) {
 
   await new Promise<void>((resolvePromise, reject) => {
     server.once('error', reject);
-    server.listen(actualPort, '127.0.0.1', () => {
+    server.listen(actualPort, bindHost, () => {
       actualPort = (server.address() as AddressInfo).port;
       resolvePromise();
     });
   });
 
   return {
+    host: bindHost,
     port: actualPort,
-    url: `http://127.0.0.1:${actualPort}/console`,
+    url: `http://${bindHost}:${actualPort}/console`,
     token,
     close: () => new Promise<void>((resolvePromise, reject) => server.close(err => err ? reject(err) : resolvePromise())),
   };

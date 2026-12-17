@@ -10,7 +10,7 @@ type TopicEntry = {
 };
 type ListResponse = { topics: TopicEntry[]; total: number; next_cursor: string | null; git_commit: string; skipped_topics?: number; search_scope?: string };
 type FullTopic = { id: string; topic: string; path: string; git_commit: string; files: Record<string, string>; revisions: Record<string, string>; missing?: string[] };
-type SessionInfo = { access: 'read' | 'write'; content_search: boolean; max_file_bytes: number; mode?: string; label?: string };
+type SessionInfo = { access: 'read' | 'write'; content_search: boolean; max_file_bytes: number; mode?: string; label?: string; legacy?: boolean };
 
 const state = {
   token: '',
@@ -120,13 +120,21 @@ function applySessionUI() {
     $('btn-auth').hidden = false;
     return;
   }
-  const modeLabels: Record<string, string> = { 'local-git': 'Local Git', github: 'Local GitHub', demo: 'Demo', worker: 'Remote T2' };
+  const modeLabels: Record<string, string> = { 'local-git': 'Local Git', github: 'Local GitHub', demo: 'Demo', worker: 'Remote T2', remote: 'Remote Gateway' };
   modeBadge.textContent = s.label ? `${modeLabels[s.mode ?? ''] ?? 'MemHarbor'} · ${s.label}` : (modeLabels[s.mode ?? ''] ?? 'Remote T2');
   accessBadge.textContent = s.access === 'write' ? '读写权限' : '只读权限';
   accessBadge.hidden = false;
   $('btn-new').hidden = !canWrite();
   $('btn-admin').hidden = !canWrite();
   $('btn-auth').hidden = state.isLocal;
+
+  const templateSelect = $<HTMLSelectElement>('create-template');
+  for (const opt of templateSelect.options) {
+    if (opt.value === 'note') opt.disabled = Boolean(s.legacy);
+  }
+  if (s.legacy) templateSelect.value = 'project';
+  $<HTMLButtonElement>('btn-admin-index').disabled = Boolean(s.legacy || !s.content_search);
+  $<HTMLButtonElement>('btn-admin-gc').disabled = Boolean(s.legacy);
 
   const scopeSelect = $<HTMLSelectElement>('scope-select');
   for (const opt of scopeSelect.options) {
@@ -360,9 +368,11 @@ async function loadTopics(append = false) {
   if (append && state.nextCursor) params.set('cursor', state.nextCursor);
   if (query) {
     params.set('q', query);
-    params.set('scope', state.session.content_search ? scope : 'metadata');
-    if (status) params.set('status', status);
-    params.set('include_archived', String(status === 'archived' ? true : includeArchived));
+    if (!state.session.legacy) {
+      params.set('scope', state.session.content_search ? scope : 'metadata');
+      if (status) params.set('status', status);
+      params.set('include_archived', String(status === 'archived' ? true : includeArchived));
+    }
   } else if (status) {
     params.set('status', status);
   }
@@ -517,7 +527,9 @@ async function submitSave(e: SubmitEvent) {
       }
       await api('/api/v1/topics/' + encodeURIComponent(state.loaded.id) + '/checkpoint', {
         method: 'POST',
-        body: JSON.stringify({ files, reason, expected_revisions }),
+        body: JSON.stringify(state.session?.legacy
+          ? { files, reason, expected_commit: state.loaded.git_commit }
+          : { files, reason, expected_revisions }),
       });
     }
     $<HTMLDialogElement>('dialog-save').close();
@@ -566,7 +578,8 @@ async function submitCreate(e: SubmitEvent) {
     const res = await api<{ id: string; path: string }>('/api/v1/topics', {
       method: 'POST',
       body: JSON.stringify({
-        path, title, template, status, aliases, tags, initial_context,
+        path, title, status, aliases, tags, initial_context,
+        ...(!state.session?.legacy && template === 'note' ? { template } : {}),
         ...(description ? { description } : {}),
       }),
     });

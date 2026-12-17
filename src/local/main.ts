@@ -1,5 +1,5 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,14 +137,31 @@ async function runDoctor(args: string[]) {
 
 async function runUi(args: string[]) {
   let vault = process.env.MEMHARBOR_VAULT;
+  let remoteUrl = process.env.MEMHARBOR_BASE_URL;
+  let credentialsPath: string | undefined;
   let demo = false;
-  let port = 3777;
+  let host = process.env.MEMHARBOR_UI_HOST ?? '127.0.0.1';
+  const allowHosts: string[] = [];
+  let port = Number(process.env.MEMHARBOR_UI_PORT ?? 3777);
   let readOnly = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--vault') {
       vault = args[++i];
       if (!vault) throw new MemoryError('INVALID_CONTENT', '--vault requires a directory path.');
+    } else if (arg === '--remote') {
+      remoteUrl = args[++i];
+      if (!remoteUrl) throw new MemoryError('INVALID_CONTENT', '--remote requires an https/http base URL.');
+    } else if (arg === '--credentials') {
+      credentialsPath = args[++i];
+      if (!credentialsPath) throw new MemoryError('INVALID_CONTENT', '--credentials requires a JSON file path.');
+    } else if (arg === '--host') {
+      host = args[++i];
+      if (!host) throw new MemoryError('INVALID_CONTENT', '--host requires an IP address.');
+    } else if (arg === '--allow-host') {
+      const next = args[++i];
+      if (!next) throw new MemoryError('INVALID_CONTENT', '--allow-host requires a hostname.');
+      allowHosts.push(next);
     } else if (arg === '--port') {
       port = Number(args[++i]);
       if (!Number.isSafeInteger(port) || port < 0 || port > 65535)
@@ -154,7 +171,7 @@ async function runUi(args: string[]) {
     } else if (arg === '--demo') {
       demo = true;
     } else {
-      throw new MemoryError('INVALID_CONTENT', 'Usage: ui [--vault <dir>] [--port 3777] [--read-only] [--demo]');
+      throw new MemoryError('INVALID_CONTENT', 'Usage: ui [--vault <dir> | --remote <url> [--credentials <file>] | --demo] [--host 127.0.0.1] [--allow-host <name>] [--port 3777] [--read-only]');
     }
   }
   const envAccess = process.env.MEMORY_ACCESS;
@@ -162,12 +179,52 @@ async function runUi(args: string[]) {
     throw new MemoryError('INVALID_CONTENT', 'MEMORY_ACCESS must be read or write.');
   const access: 'read' | 'write' = readOnly ? 'read' : (envAccess as 'read' | 'write' | undefined) ?? 'write';
 
+  if (remoteUrl && !demo) {
+    let token = process.env.MEMHARBOR_TOKEN
+      ?? (access === 'write' ? process.env.MEMORY_WRITE_TOKEN : process.env.MEMORY_READ_TOKEN)
+      ?? process.env.MEMORY_READ_TOKEN;
+    if (!token && credentialsPath) {
+      const creds = JSON.parse(readFileSync(resolve(credentialsPath), 'utf8')) as Record<string, string>;
+      token = (access === 'write' ? creds.MEMORY_WRITE_TOKEN : creds.MEMORY_READ_TOKEN) ?? creds.MEMORY_READ_TOKEN;
+    }
+    if (!token) {
+      console.error(JSON.stringify({ error: 'CONFIGURATION', missing: ['MEMHARBOR_TOKEN / MEMORY_WRITE_TOKEN / --credentials'] }));
+      process.exitCode = 1; return;
+    }
+    const base = remoteUrl.replace(/\/+$/, '');
+    let remoteAccess: 'read' | 'write' = access;
+    let contentSearch = false;
+    let maxFileBytes = 262144;
+    let legacy = false;
+    const sessionRes = await fetch(base + '/api/v1/session', { headers: { Authorization: 'Bearer ' + token } });
+    if (sessionRes.ok) {
+      const info = await sessionRes.json() as { access: 'read' | 'write'; content_search: boolean; max_file_bytes: number };
+      remoteAccess = readOnly ? 'read' : info.access;
+      contentSearch = Boolean(info.content_search);
+      maxFileBytes = info.max_file_bytes ?? 262144;
+    } else if (sessionRes.status === 404) {
+      const probe = await fetch(base + '/api/v1/topics?limit=1', { headers: { Authorization: 'Bearer ' + token } });
+      if (!probe.ok) throw new MemoryError('UNAUTHORIZED', 'Remote MemHarbor authentication failed.');
+      legacy = true;
+    } else {
+      throw new MemoryError('UNAUTHORIZED', 'Remote MemHarbor authentication failed.');
+    }
+    const label = new URL(base).host;
+    const server = await startLocalUiServer({
+      remote: { baseUrl: base, token, contentSearch, maxFileBytes, legacy },
+      access: remoteAccess, mode: 'remote', label, host, allowHosts, port,
+    });
+    console.log(`MemHarbor Web Console (remote -> ${label}, ${remoteAccess}${legacy ? ', legacy-compat' : ''}) listening on ${server.url}`);
+    if (allowHosts.length) console.log('Also accessible via: ' + allowHosts.map(h => `http://${h}:${server.port}/console`).join(', '));
+    return;
+  }
+
   const localGit = !demo && Boolean(vault);
   const missing = ['GITHUB_OWNER', 'GITHUB_REPO', 'GITHUB_TOKEN'].filter(key => !process.env[key]);
   if (!demo && !localGit && missing.length) {
     console.error(JSON.stringify({
       error: 'CONFIGURATION', missing,
-      hint: 'Pass --vault <dir> (or run "init") for local Git mode, --demo for synthetic preview, or set GitHub env vars.',
+      hint: 'Pass --vault <dir>, --remote <url> [--credentials <file>], --demo, or set GitHub env vars.',
     }));
     process.exitCode = 1; return;
   }
@@ -195,9 +252,9 @@ async function runUi(args: string[]) {
   await runtime.initialize();
   const mode = demo ? 'demo' : localGit ? 'local-git' : 'github';
   const label = demo ? 'synthetic' : localGit ? basename(resolve(vault!)) : `${process.env.GITHUB_OWNER}/${process.env.GITHUB_REPO}`;
-  const server = await startLocalUiServer({ runtime, access, mode, label, port });
+  const server = await startLocalUiServer({ runtime, access, mode, label, host, allowHosts, port });
   console.log(`MemHarbor Web Console (${mode}, ${access}) listening on ${server.url}`);
-  console.log('Bound strictly to 127.0.0.1. Press Ctrl+C to stop.');
+  if (allowHosts.length) console.log('Also accessible via: ' + allowHosts.map(h => `http://${h}:${server.port}/console`).join(', '));
 }
 
 async function main() {

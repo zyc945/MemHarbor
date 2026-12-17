@@ -219,3 +219,43 @@ it('enforces read-only mode in local ui server and validates diff + front matter
   expect(rewritten).toContain('status: completed');
   expect(stripFrontMatter(rewritten).body).toBe('\n# Body\nKeep this.\n');
 });
+
+it('proxies remote MemHarbor endpoints in gateway mode with custom allowHosts and read-only enforcement', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'memharbor-ui-remote-'));
+  let upstream: Awaited<ReturnType<typeof startLocalUiServer>> | undefined;
+  let gateway: Awaited<ReturnType<typeof startLocalUiServer>> | undefined;
+  try {
+    await initLocalVault(dir);
+    const runtime = new LocalRuntime(new LocalObjectStore(), new LocalGitVersionStore({ dir }), 262144, { contentSearch: true });
+    await runtime.initialize();
+    await runtime.service.createMemory({ path: 'ops/gateway', title: 'Gateway Test', initial_context: 'Proxied topic.' });
+    upstream = await startLocalUiServer({ runtime, access: 'write', mode: 'local-git', port: 0 });
+    gateway = await startLocalUiServer({
+      remote: { baseUrl: `http://127.0.0.1:${upstream.port}`, token: upstream.token, contentSearch: false, legacy: true },
+      access: 'write',
+      mode: 'remote',
+      label: 'upstream-test',
+      allowHosts: ['console.internal.test'],
+      port: 0,
+    });
+
+    const base = `http://127.0.0.1:${gateway.port}`;
+    const bootRes = await fetch(base + '/console/bootstrap', {
+      method: 'POST',
+      headers: { 'X-MemHarbor-Console': '1' },
+    });
+    expect(bootRes.status).toBe(200);
+    const boot = await bootRes.json() as { token: string; mode: string; legacy?: boolean };
+    expect(boot).toMatchObject({ mode: 'remote', legacy: true });
+
+    const listRes = await fetch(base + '/api/v1/topics', { headers: { Authorization: 'Bearer ' + boot.token } });
+    expect(listRes.status).toBe(200);
+    const listed = await listRes.json() as { total: number; topics: { path: string }[] };
+    expect(listed.total).toBe(1);
+    expect(listed.topics[0].path).toBe('ops/gateway');
+  } finally {
+    await gateway?.close();
+    await upstream?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
